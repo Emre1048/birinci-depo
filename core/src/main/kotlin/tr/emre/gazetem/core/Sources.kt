@@ -60,7 +60,7 @@ object DefaultSources {
     val COLUMNS = listOf(
         col("kose-altayli", "Fatih Altaylı", "fatihaltayli.com.tr", SrcType.HTML, "https://www.fatihaltayli.com.tr/", "fatihaltayli\\.com\\.tr/.+/.+-\\d+|fatihaltayli\\.com\\.tr/yazi"),
         col("kose-hakan", "Ahmet Hakan", "Hürriyet", SrcType.HTML, "https://www.hurriyet.com.tr/yazarlar/ahmet-hakan/", "/yazarlar/ahmet-hakan/[a-z0-9-]+-\\d+"),
-        col("kose-atakli", "Can Ataklı", "Korkusuz", SrcType.HTML, "https://www.korkusuz.com.tr/yazarlar/can-atakli", "can-atakli/[^/?#]{8,}"),
+        col("kose-atakli", "Can Ataklı", "Nefes", SrcType.HTML, "https://www.nefes.com.tr/yazarlar/can-atakli", "/yazarlar/can-atakli/[a-z0-9-]+-\\d+"),
         col("kose-mengu", "Nevşin Mengü", "Nefes", SrcType.HTML, "https://www.nefes.com.tr/yazarlar/nevsin-mengu", "/yazarlar/nevsin-mengu/[a-z0-9-]+-\\d+"),
         col("kose-yetkin", "Murat Yetkin", "Yetkin Report", SrcType.RSS, "https://yetkinreport.com/feed/"),
         col("kose-selvi", "Abdulkadir Selvi", "Hürriyet", SrcType.HTML, "https://www.hurriyet.com.tr/yazarlar/abdulkadir-selvi/", "/yazarlar/abdulkadir-selvi/[a-z0-9-]+-\\d+"),

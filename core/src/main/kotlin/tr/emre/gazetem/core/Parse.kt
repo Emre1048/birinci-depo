@@ -96,7 +96,7 @@ object Html {
         return out
     }
 
-    private val JUNK = "script,style,noscript,iframe,form,nav,footer,header,aside,figure figcaption,button,svg,.share,.social,.related,.comments,.comment,.advert,.ads,.ad,.newsletter,[class*=paylas],[class*=reklam],[id*=reklam],[class*=breadcrumb]"
+    private val JUNK = "script,style,noscript,iframe,form,nav,footer,header,aside,figure figcaption,button,svg,.share,.social,.related,.comments,.comment,.advert,.ads,.ad,.newsletter,[class*=paylas],[class*=reklam],[id*=reklam],[class*=breadcrumb],[class*=author-box],[class*=author-bio],[class*=authorBox],[class*=author-info],[class*=editor-info],[class*=muhabir],.bio,[class*=yazar-bilgi]"
 
     fun article(doc: Document): Article {
         val title = Text.clean(meta(doc, "og:title").ifEmpty { doc.selectFirst("h1")?.text() ?: doc.title() })

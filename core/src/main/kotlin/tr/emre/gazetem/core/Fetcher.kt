@@ -113,8 +113,17 @@ class Fetcher(
             error = if (errors.isEmpty()) null else errors.joinToString("; ").take(400), ms = System.currentTimeMillis() - t0))
     }
 
-    private fun finish(src: Source, title: String, url: String, pub: Long?, summary: String, paras: List<String>, author: String): Item {
+    /** Sayfadan çıkan metin başlıkla ilgisizse (yazar özgeçmişi, öneri kutusu vb.) at. */
+    fun relevant(title: String, summary: String, paras: List<String>): Boolean {
+        val key = Text.words("$title $summary").filter { it.length > 3 }.toSet()
+        if (key.size < 3) return true
+        val body = Text.words(paras.filter { !it.startsWith("## ") }.take(4).joinToString(" "))
+        return key.count { k -> body.any { b -> b.startsWith(k.take(5)) } } >= 2
+    }
+
+    private fun finish(src: Source, title: String, url: String, pub: Long?, summary: String, paras0: List<String>, author: String): Item {
         val sum = Text.clean(summary)
+        val paras = if (src.kind == Kind.HABER || src.kind == Kind.ETKINLIK) { if (relevant(title, sum, paras0)) paras0 else emptyList() } else paras0
         val body: List<String>
         val full: Boolean
         when {
