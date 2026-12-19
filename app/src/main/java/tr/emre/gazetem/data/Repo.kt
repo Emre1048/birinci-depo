@@ -37,7 +37,15 @@ class Repo private constructor(ctx: Context) {
     // ---------- kaynaklar ----------
     private fun seedIfEmpty() {
         val n = db.rawQuery("SELECT COUNT(*) FROM sources", null).use { it.moveToFirst(); it.getInt(0) }
-        if (n == 0) DefaultSources.all().forEachIndexed { i, s -> upsert(s, i) }
+        if (n == 0) { DefaultSources.all().forEachIndexed { i, s -> upsert(s, i) }; set("defaultsVersion", DefaultSources.VERSION.toString()); return }
+        // uygulama güncellendiğinde: yeni varsayılan kaynakları ekle, emekliye ayrılanları sil (kullanıcının eklediklerine dokunmaz)
+        if (getInt("defaultsVersion", 0) < DefaultSources.VERSION) {
+            val have = sources().map { it.id }.toSet()
+            DefaultSources.RETIRED.forEach { delete(it) }
+            DefaultSources.all().filter { it.id !in have }.forEach { upsert(it) }
+            DefaultSources.UPDATED.forEach { id -> DefaultSources.all().firstOrNull { it.id == id }?.let { upsert(it) } }
+            set("defaultsVersion", DefaultSources.VERSION.toString())
+        }
     }
 
     fun resetDefaults() {

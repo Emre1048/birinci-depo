@@ -131,7 +131,19 @@ class Fetcher(
                 full = false
             }
         }
-        return Item(src.id, src.name, src.kind, src.category, Text.clean(title), url, author, pub, sum, body, src.license, full)
+        val who = if (src.kind == Kind.KOSE && src.author.isNotBlank()) src.author else author
+        return Item(src.id, src.name, src.kind, src.category, cleanTitle(title, who), url, who, pub, sum, body, src.license, full)
+    }
+
+    /** "Başlık | Yazar", "YAZAR: Başlık" gibi ekleri temizler. */
+    fun cleanTitle(title: String, author: String): String {
+        var t = Text.clean(title)
+        if (author.isNotBlank()) {
+            val a = Regex.escape(author.trim())
+            t = t.replace(Regex("\\s*[|\\-–—:]\\s*$a\\s*$", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("^$a\\s*[:|\\-–—]\\s*", RegexOption.IGNORE_CASE), "")
+        }
+        return t.trim().ifEmpty { Text.clean(title) }
     }
 
     private fun paragraphsFromHtml(html: String): List<String> {

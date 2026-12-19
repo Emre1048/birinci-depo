@@ -5,6 +5,11 @@ package tr.emre.gazetem.core
  * Çalışmayanlar kaynak raporunda görünür; uygulama hiçbir zaman içerik uydurmaz.
  */
 object DefaultSources {
+    /** Varsayılan liste değiştikçe artırılır; kurulu uygulama yeni kaynakları kendisi ekler. */
+    const val VERSION = 2
+    val RETIRED = setOf("t24", "paraanaliz", "ntv-sanat", "aa-kultur", "eskisehir-gn", "es-anadolu", "bilecik-gn", "psikolog-blog", "bilimfili", "fikriyat", "es-bel-etkinlik", "es-gn-etkinlik")
+    val UPDATED = setOf("kose-atakli", "kose-mengu")
+
     val NEWS_CATEGORIES = listOf("Türkiye", "Dünya", "Ekonomi", "Yatırım", "Bilim", "Teknoloji", "Savunma Sanayii", "Havacılık", "Eskişehir", "Bilecik", "Kültür-Sanat")
 
     /** 60 haberlik hedef için kategori payları. */
@@ -18,7 +23,6 @@ object DefaultSources {
         rss("trt-gundem", "TRT Haber · Gündem", "Türkiye", "https://www.trthaber.com/gundem_articles.rss"),
         rss("ntv-turkiye", "NTV · Türkiye", "Türkiye", "https://www.ntv.com.tr/turkiye.rss"),
         rss("bbc-turkce", "BBC Türkçe", "Türkiye", "https://feeds.bbci.co.uk/turkce/rss.xml"),
-        rss("t24", "T24", "Türkiye", "https://t24.com.tr/rss"),
         rss("aa-dunya", "Anadolu Ajansı · Dünya", "Dünya", "https://www.aa.com.tr/tr/rss/default?cat=dunya"),
         rss("ntv-dunya", "NTV · Dünya", "Dünya", "https://www.ntv.com.tr/dunya.rss"),
         rss("dw-turkce", "DW Türkçe", "Dünya", "https://rss.dw.com/xml/rss-tur-all"),
@@ -26,7 +30,6 @@ object DefaultSources {
         rss("aa-ekonomi", "Anadolu Ajansı · Ekonomi", "Ekonomi", "https://www.aa.com.tr/tr/rss/default?cat=ekonomi"),
         rss("ntv-ekonomi", "NTV · Ekonomi", "Ekonomi", "https://www.ntv.com.tr/ekonomi.rss"),
         rss("bloomberght", "Bloomberg HT", "Yatırım", "https://www.bloomberght.com/rss"),
-        rss("paraanaliz", "Paraanaliz", "Yatırım", "https://www.paraanaliz.com/feed/"),
         rss("ekonomim", "Ekonomim", "Yatırım", "https://www.ekonomim.com/rss"),
         rss("aa-bilim", "Anadolu Ajansı · Bilim-Teknoloji", "Bilim", "https://www.aa.com.tr/tr/rss/default?cat=bilim-teknoloji"),
         rss("evrimagaci-haber", "Evrim Ağacı", "Bilim", "https://evrimagaci.org/rss.xml"),
@@ -38,12 +41,17 @@ object DefaultSources {
         rss("defenceturk", "DefenceTurk", "Savunma Sanayii", "https://www.defenceturk.net/feed"),
         rss("airporthaber", "Airporthaber", "Havacılık", "https://www.airporthaber.com/rss/"),
         rss("havayolu101", "Havayolu 101", "Havacılık", "https://www.havayolu101.com/feed/"),
-        rss("eskisehir-gn", "Eskişehir (Google Haberler)", "Eskişehir", "https://news.google.com/rss/search?q=Eski%C5%9Fehir&hl=tr&gl=TR&ceid=TR:tr"),
-        rss("es-anadolu", "Eskişehir Anadolu Gazetesi", "Eskişehir", "https://www.eskisehiranadolugazetesi.com/rss"),
         rss("es-sakarya", "Sakarya Gazetesi (Eskişehir)", "Eskişehir", "https://www.sakaryagazetesi.com.tr/rss"),
-        rss("bilecik-gn", "Bilecik (Google Haberler)", "Bilecik", "https://news.google.com/rss/search?q=Bilecik&hl=tr&gl=TR&ceid=TR:tr"),
-        rss("aa-kultur", "Anadolu Ajansı · Kültür-Sanat", "Kültür-Sanat", "https://www.aa.com.tr/tr/rss/default?cat=kultur-sanat"),
-        rss("ntv-sanat", "NTV · Sanat", "Kültür-Sanat", "https://www.ntv.com.tr/sanat.rss"),
+        rss("esgazete", "Esgazete", "Eskişehir", "https://www.esgazete.com/rss"),
+        rss("bilecik-yarin", "Bilecik Yarın Gazetesi", "Bilecik", "https://yarin11.com/rss/bilecik"),
+        rss("bilecik-olay", "Bilecik Olay", "Bilecik", "https://bilecikolay.com/rss"),
+        rss("bilecik-haber", "Bilecik Haber", "Bilecik", "https://bilecikhaber.com.tr/service/rss.php"),
+        rss("esgazete-bilecik", "Esgazete · Bilecik", "Bilecik", "https://www.esgazete.com/rss/bilecik"),
+        rss("trt-kultur", "TRT Haber · Kültür-Sanat", "Kültür-Sanat", "https://www.trthaber.com/kultur_sanat_articles.rss"),
+        rss("cnnturk-kultur", "CNN Türk · Kültür-Sanat", "Kültür-Sanat", "https://www.cnnturk.com/feed/rss/kultur-sanat/news"),
+        rss("sabah-kultur", "Sabah · Kültür-Sanat", "Kültür-Sanat", "https://www.sabah.com.tr/rss/kultur-sanat.xml"),
+        rss("ntvpara", "NTV Para", "Yatırım", "https://www.ntv.com.tr/ntvpara.rss"),
+        rss("sozcu-finans", "Sözcü · Finans", "Yatırım", "https://www.sozcu.com.tr/feeds-rss-category-finans"),
     )
 
     private fun col(id: String, author: String, site: String, type: SrcType, url: String, pattern: String = "") =
@@ -52,8 +60,8 @@ object DefaultSources {
     val COLUMNS = listOf(
         col("kose-altayli", "Fatih Altaylı", "fatihaltayli.com.tr", SrcType.HTML, "https://www.fatihaltayli.com.tr/", "fatihaltayli\\.com\\.tr/.+/.+-\\d+|fatihaltayli\\.com\\.tr/yazi"),
         col("kose-hakan", "Ahmet Hakan", "Hürriyet", SrcType.HTML, "https://www.hurriyet.com.tr/yazarlar/ahmet-hakan/", "/yazarlar/ahmet-hakan/[a-z0-9-]+-\\d+"),
-        col("kose-atakli", "Can Ataklı", "Sözcü", SrcType.HTML, "https://www.sozcu.com.tr/yazarlar/can-atakli/", "sozcu\\.com\\.tr/.*(can-atakli|yazarlar)/.+-p\\d+|sozcu\\.com\\.tr/[0-9]{4}/yazarlar/can-atakli/"),
-        col("kose-mengu", "Nevşin Mengü", "nevsinmengu.com", SrcType.HTML, "https://www.nevsinmengu.com/", ""),
+        col("kose-atakli", "Can Ataklı", "Korkusuz", SrcType.HTML, "https://www.korkusuz.com.tr/yazarlar/can-atakli", "can-atakli/[^/?#]{8,}"),
+        col("kose-mengu", "Nevşin Mengü", "Nefes", SrcType.HTML, "https://www.nefes.com.tr/yazarlar/nevsin-mengu", "/yazarlar/nevsin-mengu/[a-z0-9-]+-\\d+"),
         col("kose-yetkin", "Murat Yetkin", "Yetkin Report", SrcType.RSS, "https://yetkinreport.com/feed/"),
         col("kose-selvi", "Abdulkadir Selvi", "Hürriyet", SrcType.HTML, "https://www.hurriyet.com.tr/yazarlar/abdulkadir-selvi/", "/yazarlar/abdulkadir-selvi/[a-z0-9-]+-\\d+"),
         col("kose-akyol", "Taha Akyol", "Karar", SrcType.HTML, "https://www.karar.com/yazarlar/taha-akyol", "karar\\.com/yazarlar/taha-akyol/.+"),
@@ -80,9 +88,6 @@ object DefaultSources {
     /** Sınırlı alıntı + bağlantı ile sunulan makale akışları. */
     val ARTICLE_FEEDS = listOf(
         Source("evrim-makale", "Evrim Ağacı · Makaleler", Kind.MAKALE, "Bilim", SrcType.RSS, "https://evrimagaci.org/rss.xml", fullText = false),
-        Source("psikolog-blog", "Psikolojik Danışmanlık (Psikolog.com)", Kind.MAKALE, "Psikoloji", SrcType.RSS, "https://www.psikolog.com/feed", fullText = false),
-        Source("bilimfili", "Bilimfili", Kind.MAKALE, "Bilim", SrcType.RSS, "https://bilimfili.com/feed", fullText = false),
-        Source("fikriyat", "Fikriyat", Kind.MAKALE, "Felsefe", SrcType.RSS, "https://www.fikriyat.com/rss", fullText = false),
         Source("ttb-saglik", "Herkese Bilim Teknoloji", Kind.MAKALE, "Bilim", SrcType.RSS, "https://www.herkesebilimteknoloji.com/feed", fullText = false),
     )
 
@@ -91,9 +96,8 @@ object DefaultSources {
     )
 
     val EVENTS = listOf(
-        Source("es-bel-etkinlik", "Eskişehir Büyükşehir · Etkinlikler", Kind.ETKINLIK, "Eskişehir", SrcType.HTML, "https://www.eskisehir.bel.tr/etkinlikler", linkPattern = "eskisehir\\.bel\\.tr/etkinlik"),
-        Source("es-gn-etkinlik", "Eskişehir etkinlik haberleri (Google Haberler)", Kind.ETKINLIK, "Eskişehir", SrcType.RSS,
-            "https://news.google.com/rss/search?q=Eski%C5%9Fehir+konser+OR+tiyatro+OR+sergi+OR+festival&hl=tr&gl=TR&ceid=TR:tr", fullText = false),
+        Source("etkinlik-io", "etkinlik.io · Eskişehir", Kind.ETKINLIK, "Eskişehir", SrcType.HTML, "https://etkinlik.io/eskisehir", linkPattern = "etkinlik\\.io/etkinlik/\\d+"),
+        Source("efkm", "Eskişehir Fuar Kongre Merkezi", Kind.ETKINLIK, "Eskişehir", SrcType.HTML, "https://www.efkm.com.tr/etkinlikler", linkPattern = "efkm\\.com\\.tr/etkinlikler/[a-z0-9-]+"),
     )
 
     fun all(): List<Source> = NEWS + COLUMNS + listOf(WIKI_ARTICLES) + ARTICLE_FEEDS + GUNDEM + EVENTS
