@@ -71,7 +71,6 @@ object Discovery {
         n("CNN Türk · Türkiye", "https://www.cnnturk.com/feed/rss/turkiye/news", "Türkiye", "türkiye gündem"),
         n("CNN Türk · Dünya", "https://www.cnnturk.com/feed/rss/dunya/news", "Dünya", "dünya"),
         n("CNN Türk · Ekonomi", "https://www.cnnturk.com/feed/rss/ekonomi/news", "Ekonomi", "ekonomi"),
-        n("CNN Türk · Bilim-Teknoloji", "https://www.cnnturk.com/feed/rss/bilim-teknoloji/news", "Teknoloji", "bilim teknoloji"),
         n("CNN Türk · Kültür-Sanat", "https://www.cnnturk.com/feed/rss/kultur-sanat/news", "Kültür-Sanat", "kültür sanat"),
         n("CNN Türk · Sağlık", "https://www.cnnturk.com/feed/rss/saglik/news", "Bilim", "sağlık"),
         n("CNN Türk · Seyahat", "https://www.cnnturk.com/feed/rss/seyahat/news", "Kültür-Sanat", "seyahat gezi turizm"),
@@ -84,12 +83,8 @@ object Discovery {
         n("Sözcü · Finans", "https://www.sozcu.com.tr/feeds-rss-category-finans", "Yatırım", "finans yatırım borsa"),
         n("Sözcü · Borsa", "https://www.sozcu.com.tr/feeds-rss-category-borsa", "Yatırım", "borsa hisse yatırım"),
         n("Cumhuriyet · Son dakika", "https://www.cumhuriyet.com.tr/rss/son_dakika.xml", "Türkiye", "gündem son dakika"),
-        n("Ensonhaber · Gündem", "https://www.ensonhaber.com/rss/gundem.xml", "Türkiye", "gündem"),
-        n("Ensonhaber · Kültür-Sanat", "https://www.ensonhaber.com/rss/kultur-sanat.xml", "Kültür-Sanat", "kültür sanat"),
-        n("Ensonhaber · Teknoloji", "https://www.ensonhaber.com/rss/teknoloji.xml", "Teknoloji", "teknoloji"),
         n("Sabah · Kültür-Sanat", "https://www.sabah.com.tr/rss/kultur-sanat.xml", "Kültür-Sanat", "kültür sanat"),
         n("Sabah · Sağlık", "https://www.sabah.com.tr/rss/saglik.xml", "Bilim", "sağlık"),
-        n("Medyascope", "https://medyascope.tv/feed/", "Türkiye", "gündem analiz siyaset"),
         n("Serbestiyet", "https://serbestiyet.com/feed/", "Türkiye", "gündem analiz yorum"),
         // Ekonomi / yatırım
         n("Bloomberg HT", "https://www.bloomberght.com/rss", "Yatırım", "yatırım borsa ekonomi piyasa"),
@@ -102,14 +97,12 @@ object Discovery {
         n("Webtekno", "https://www.webtekno.com/rss.xml", "Teknoloji", "teknoloji yapay zeka telefon"),
         n("ShiftDelete.Net", "https://shiftdelete.net/feed", "Teknoloji", "teknoloji yapay zeka"),
         n("DonanımHaber", "https://www.donanimhaber.com/rss/tum/", "Teknoloji", "teknoloji donanım"),
-        n("Webrazzi", "https://webrazzi.com/feed/", "Teknoloji", "girişim teknoloji yapay zeka internet"),
         n("Technopat", "https://www.technopat.net/feed/", "Teknoloji", "teknoloji donanım"),
         n("LOG", "https://www.log.com.tr/feed/", "Teknoloji", "teknoloji bilim oyun"),
         n("Chip Online", "https://www.chip.com.tr/rss", "Teknoloji", "teknoloji"),
         // Bilim
         n("Evrim Ağacı", "https://evrimagaci.org/rss.xml", "Bilim", "bilim evrim biyoloji nörobilim psikoloji"),
         n("Anadolu Ajansı · Bilim-Teknoloji", "https://www.aa.com.tr/tr/rss/default?cat=bilim-teknoloji", "Bilim", "bilim teknoloji"),
-        n("Arkeofili", "https://arkeofili.com/feed/", "Bilim", "arkeoloji tarih antik kazı"),
         n("Herkese Bilim Teknoloji", "https://www.herkesebilimteknoloji.com/feed", "Bilim", "bilim teknoloji"),
         // Savunma / havacılık
         n("SavunmaSanayiST", "https://www.savunmasanayist.com/feed/", "Savunma Sanayii", "savunma sanayii askeri"),
@@ -132,10 +125,8 @@ object Discovery {
         n("Kültür Emek-Sen · Yayıncılık", "https://kulturemeksen.org.tr/api/feed/akis?sektor=yayincilik", "Kültür-Sanat", "kitap yayıncılık edebiyat okuma"),
         n("Kültür Emek-Sen · Müzeler", "https://kulturemeksen.org.tr/api/feed/akis?sektor=muze", "Kültür-Sanat", "müze sergi tarih"),
         // Doğrulama
-        n("AA Teyit Hattı", "https://aa.com.tr/tr/teyithatti/rss/news?cat=0", "Türkiye", "teyit doğrulama yanlış bilgi"),
         // Makale akışları (sınırlı alıntı)
         a("Evrim Ağacı · Makaleler", "https://evrimagaci.org/rss.xml", "Bilim", "bilim evrim nörobilim psikoloji hafıza beyin felsefe"),
-        a("Arkeofili · Makaleler", "https://arkeofili.com/feed/", "Tarih", "tarih arkeoloji antik"),
         a("Herkese Bilim Teknoloji · Makaleler", "https://www.herkesebilimteknoloji.com/feed", "Bilim", "bilim sağlık uzay"),
         // Köşe yazarları
         Entry("Murat Yetkin · Yetkin Report", "https://yetkinreport.com/feed/", Kind.KOSE, "Köşe yazısı", "köşe siyaset analiz yorum", author = "Murat Yetkin"),
@@ -270,7 +261,7 @@ object Discovery {
         val skip = listOf("wikipedia", "wikimedia", "wikidata", "archive.org", "doi.org", "jstor", "google.", "worldcat", "isbn", "youtube", "facebook", "twitter", "x.com", "instagram", "openstreetmap", "geohack", "wmflabs")
         return doc.select("#mw-content-text a.external[href]").map { it.absUrl("href") }
             .filter { h -> h.startsWith("http") && skip.none { h.contains(it) } }
-            .map { h -> runCatching { URI(h).let { "${it.scheme}://${it.host}" } }.getOrDefault(h) }.distinct().take(max)
+            .map { h -> runCatching { URI(h).let { "https://${it.host}" } }.getOrDefault(h) }.distinct().take(max)
     }
 
     private fun esc(s: String) = s.replace(Regex("[.\\\\+*?\\[\\]^$(){}|]")) { "\\" + it.value }
