@@ -1,0 +1,212 @@
+package tr.emre.gazetem.core
+
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZonedDateTime
+
+data class Settings(
+    val targetNews: Int = 60,
+    val minNews: Int = 50,
+    val newsWords: Int = 150,
+    val articleTarget: Int = 20,
+    val eveningNewsMax: Int = 40,
+    val morningHour: Int = 6,
+    val themeOverride: Pair<String, List<String>>? = null,
+)
+
+/** Daha önce basılmış içerik bilgisi (SQLite'tan gelir). */
+interface History {
+    fun seen(urlKey: String, titleKey: String): Boolean
+    /** Son günlerde basılmış başlıklar (benzerlik denetimi için). */
+    fun recentTitles(): List<String>
+}
+
+object EmptyHistory : History {
+    override fun seen(urlKey: String, titleKey: String) = false
+    override fun recentTitles() = emptyList<String>()
+}
+
+class Pipeline(
+    private val settings: Settings = Settings(),
+    private val history: History = EmptyHistory,
+    private val log: (String) -> Unit = {},
+    private val progress: (String) -> Unit = {},
+) {
+    val fetcher = Fetcher(newsWords = settings.newsWords, log = log)
+
+    companion object {
+        /** Gece yarısından sonra (06.00'ya kadar) üretilen akşam eki bir önceki güne aittir. */
+        fun editionDate(type: EditionType, now: ZonedDateTime, morningHour: Int = 6): LocalDate =
+            if (type == EditionType.AKSAM && now.hour < morningHour) now.toLocalDate().minusDays(1) else now.toLocalDate()
+    }
+
+    fun build(type: EditionType, sources: List<Source>, nowMs: Long = System.currentTimeMillis(), prefetched: List<Fetcher.Result>? = null): Edition {
+        val now = Instant.ofEpochMilli(nowMs).atZone(Text.ZONE)
+        val date = editionDate(type, now, settings.morningHour)
+        val enabled = sources.filter { it.enabled }
+        val gaps = ArrayList<String>()
+        val reports = ArrayList<FetchReport>()
+
+        val morningStart = date.atTime(LocalTime.of(settings.morningHour, 0)).atZone(Text.ZONE).toInstant().toEpochMilli()
+        val endOfDay = date.plusDays(1).atStartOfDay(Text.ZONE).toInstant().toEpochMilli()
+        val (from, to) = when (type) {
+            EditionType.SABAH -> nowMs - 30L * 3600_000 to nowMs + 3600_000
+            EditionType.AKSAM -> morningStart - 3600_000 to minOf(nowMs + 3600_000, endOfDay)
+        }
+
+        // 1) Akışları çek
+        val wanted = enabled.filter { s ->
+            s.type != SrcType.WIKI && when (s.kind) {
+                Kind.HABER, Kind.KOSE, Kind.MAKALE -> true
+                Kind.GUNDEM, Kind.ETKINLIK -> type == EditionType.SABAH
+            }
+        }
+        progress("Kaynaklar çekiliyor (${wanted.size})")
+        var done = 0
+        val results = prefetched?.filter { r -> wanted.any { it.id == r.report.sourceId } }
+            ?: fetcher.fetchAll(wanted) { done++; progress("Kaynaklar çekiliyor: $done/${wanted.size}") }
+        results.forEach { reports += it.report }
+        val all = results.flatMap { it.items }
+
+        // 2) Haberler
+        progress("Haberler seçiliyor")
+        val recent = history.recentTitles()
+        fun fresh(i: Item) = !history.seen(i.urlKey, i.titleKey) && recent.none { Text.similarity(it, i.title) >= 0.75 }
+        val newsPool = all.filter { it.kind == Kind.HABER && it.title.length > 8 && fresh(it) }
+        fun inWindow(i: Item, f: Long, t: Long) = i.published == null || i.published in f..t
+        var candidates = newsPool.filter { inWindow(it, from, to) }
+        val news: List<Item>
+        if (type == EditionType.SABAH) {
+            var picked = selectNews(candidates, settings.targetNews)
+            if (picked.size < settings.minNews) {
+                candidates = newsPool.filter { inWindow(it, nowMs - 48L * 3600_000, to) }
+                picked = selectNews(candidates, settings.targetNews)
+            }
+            news = picked
+            if (news.size < settings.minNews) gaps += "Haber sayısı hedefin altında kaldı: ${news.size} (en az ${settings.minNews} isteniyordu). Kaynak raporuna bakın."
+        } else {
+            news = selectNews(candidates.filter { it.published != null }, settings.eveningNewsMax)
+            if (news.isEmpty()) gaps += "Sabah baskısından bu yana kaynaklarda yeni haber bulunamadı."
+        }
+        DefaultSources.NEWS_CATEGORIES.forEach { c -> if (type == EditionType.SABAH && news.none { it.category == c }) gaps += "“$c” kategorisinde haber yok." }
+
+        // 3) Köşe yazıları
+        val colSources = enabled.filter { it.kind == Kind.KOSE }
+        val columns = ArrayList<Item>()
+        for (s in colSources) {
+            val its = all.filter { it.sourceId == s.id && it.paragraphs.isNotEmpty() && fresh(it) && (it.published == null || it.published > nowMs - 4L * 86400_000) }
+            val best = its.sortedByDescending { it.published ?: 0L }.firstOrNull()
+            if (best != null) columns += best
+            else if (type == EditionType.SABAH) {
+                val rep = reports.firstOrNull { it.sourceId == s.id }
+                val why = when { rep == null -> "kaynak çekilmedi"; !rep.ok -> rep.error ?: "erişilemedi"; else -> "yeni ve tam metni erişilebilir yazı yok" }
+                gaps += "Köşe yazısı yok — ${s.author.ifBlank { s.name }}: $why."
+            }
+        }
+
+        // 4) Makaleler
+        progress("Makaleler hazırlanıyor")
+        val articles = ArrayList<Item>()
+        val feedArticles = all.filter { it.kind == Kind.MAKALE && it.paragraphs.isNotEmpty() && fresh(it) && (it.published == null || it.published > nowMs - 10L * 86400_000) }
+            .groupBy { it.sourceId }.flatMap { (_, v) -> v.sortedByDescending { it.published ?: 0 }.take(if (type == EditionType.SABAH) 3 else 2) }
+        articles += feedArticles
+        val wikiSrc = enabled.firstOrNull { it.type == SrcType.WIKI && it.kind == Kind.MAKALE }
+        val wikiTarget = if (type == EditionType.SABAH) maxOf(settings.articleTarget - articles.size, 14) else 3
+        if (wikiSrc != null) {
+            val got = wikiArticles(wikiSrc, date, wikiTarget)
+            articles += got.first; reports += got.second
+        }
+        if (type == EditionType.SABAH && articles.size < settings.articleTarget) gaps += "Makale sayısı hedefin altında: ${articles.size}/${settings.articleTarget}."
+
+        // 5) Ekler (yalnız sabah)
+        val gundem = all.filter { it.kind == Kind.GUNDEM }.take(25)
+        if (type == EditionType.SABAH) {
+            gaps += "X gündemi: X'in gündem verisine ücretsiz ve izinli bir yoldan erişilemiyor; bu bölüm boş bırakıldı."
+            if (gundem.isEmpty() && enabled.any { it.kind == Kind.GUNDEM }) gaps += "Ekşi Sözlük gündemi alınamadı (${reports.filter { r -> enabled.any { it.id == r.sourceId && it.kind == Kind.GUNDEM } }.joinToString { it.error ?: "hata" }})."
+        }
+        val events = all.filter { it.kind == Kind.ETKINLIK && fresh(it) }.distinctBy { it.titleKey }.take(10)
+
+        var theme: ThemeOfWeek? = null
+        var place: Place? = null
+        var coach: Coach? = null
+        var exercises = emptyList<Exercise>()
+        if (type == EditionType.SABAH) {
+            progress("Ek bölümler hazırlanıyor")
+            val td = Extras.themeFor(date, settings.themeOverride)
+            val title = Extras.themeTitleForDay(td, date)
+            val r = fetcher.fetch(DefaultSources.WIKI_ARTICLES.copy(id = "wiki-tema", name = "Vikipedi · Haftanın konusu"), wikiTitles = listOf(title))
+            reports += r.report
+            if (r.items.isEmpty()) gaps += "Haftanın konusu için “$title” maddesi alınamadı."
+            theme = ThemeOfWeek(td.name, Extras.weekStart(date).toString(), r.items.firstOrNull(), td.titles)
+            place = Extras.placeFor(date)
+            coach = Extras.coachFor(date)
+            exercises = Extras.exercises(date)
+        }
+
+        return Edition(type, date.toString(), nowMs, news, columns, articles, gundem, events, place, place?.let { Extras.mapUrl(it) } ?: "",
+            coach, theme, exercises, gaps, reports)
+    }
+
+    /** Kategori paylarıyla, benzer başlıkları eleyerek haber seç. */
+    fun selectNews(cands: List<Item>, target: Int): List<Item> {
+        val sorted = cands.sortedWith(compareByDescending<Item> { it.paragraphs.isNotEmpty() }.thenByDescending { it.published ?: 0L })
+        val unique = ArrayList<Item>()
+        for (c in sorted) if (unique.none { it.urlKey == c.urlKey || Text.similarity(it.title, c.title) >= 0.6 }) unique += c
+        val byCat = unique.groupBy { it.category }.mapValues { (_, v) -> interleave(v).toMutableList() }
+        val picked = ArrayList<Item>()
+        val scale = target / 60.0
+        for (c in DefaultSources.NEWS_CATEGORIES) {
+            val q = maxOf(1, Math.round((DefaultSources.QUOTA[c] ?: 4) * scale).toInt())
+            val l = byCat[c] ?: continue
+            repeat(minOf(q, l.size)) { picked += l.removeAt(0) }
+        }
+        // eksik kalan kotaları diğer kategorilerden sırayla doldur
+        var progressMade = true
+        while (picked.size < target && progressMade) {
+            progressMade = false
+            for (c in DefaultSources.NEWS_CATEGORIES + byCat.keys.filter { it !in DefaultSources.NEWS_CATEGORIES }) {
+                val l = byCat[c] ?: continue
+                if (l.isNotEmpty() && picked.size < target) { picked += l.removeAt(0); progressMade = true }
+            }
+        }
+        val order = DefaultSources.NEWS_CATEGORIES
+        return picked.sortedWith(compareBy<Item> { order.indexOf(it.category).let { i -> if (i < 0) 99 else i } }.thenByDescending { it.published ?: 0L })
+    }
+
+    /** Aynı kaynaktan art arda haber gelmesin diye kaynakları sırayla karıştır. */
+    private fun interleave(v: List<Item>): List<Item> {
+        val groups = v.groupBy { it.sourceId }.values.map { it.toMutableList() }
+        val out = ArrayList<Item>()
+        while (groups.any { it.isNotEmpty() }) for (g in groups) if (g.isNotEmpty()) out += g.removeAt(0)
+        return out
+    }
+
+    private fun wikiArticles(src: Source, date: LocalDate, target: Int): Pair<List<Item>, FetchReport> {
+        val topics = DefaultSources.WIKI_POOL.entries.toList()
+        val start = (date.toEpochDay() % topics.size).toInt()
+        val rotated = topics.drop(start) + topics.take(start)
+        // her konudan sırayla, daha önce basılmamış başlıklar
+        val queues = rotated.map { (topic, titles) ->
+            val off = (date.toEpochDay() % titles.size).toInt()
+            topic to (titles.drop(off) + titles.take(off)).filter { t ->
+                !history.seen(Text.urlKey(src.url + t.replace(' ', '_')), Text.titleKey(t))
+            }.toMutableList()
+        }
+        val items = ArrayList<Item>(); val errors = ArrayList<String>(); val t0 = System.currentTimeMillis()
+        var attempts = 0
+        while (items.size < target && queues.any { it.second.isNotEmpty() } && attempts < target + 12) {
+            for ((topic, q) in queues) {
+                if (items.size >= target || q.isEmpty()) continue
+                val title = q.removeAt(0); attempts++
+                progress("Vikipedi: $title")
+                val r = fetcher.fetch(src, wikiTitles = listOf(title))
+                if (r.items.isEmpty()) errors += "$title (${r.report.error ?: "boş"})"
+                r.items.forEach { items += it.copy(category = topic) }
+            }
+        }
+        val rep = FetchReport(src.id, src.name, src.url, items.isNotEmpty(), 200, items.size, items.size,
+            error = errors.takeIf { it.isNotEmpty() }?.joinToString("; ")?.take(500), ms = System.currentTimeMillis() - t0)
+        return items to rep
+    }
+}

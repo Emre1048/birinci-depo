@@ -1,0 +1,89 @@
+name: Derle ve test et
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: derle
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Yazı tipleri ve anahtar
+        env:
+          KS_B64: ${{ secrets.KEYSTORE_B64 }}
+          KS_PW: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ ! -f fonts/DejaVuSerif-Italic.ttf ]; then
+            sudo apt-get install -y -q fonts-dejavu-core fonts-dejavu-extra > /dev/null
+            mkdir -p fonts
+            for f in DejaVuSerif DejaVuSerif-Bold DejaVuSerif-Italic DejaVuSans DejaVuSans-Bold; do cp /usr/share/fonts/truetype/dejavu/$f.ttf fonts/; done
+          fi
+          mkdir -p "$RUNNER_TEMP/ks"
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/ks/release.jks"
+            echo "KEYSTORE_PASSWORD=$KS_PW" >> "$GITHUB_ENV"
+            echo "Kalıcı imza anahtarı kullanılıyor."
+          else
+            TMP_PW=$(openssl rand -hex 16)
+            keytool -genkeypair -keystore "$RUNNER_TEMP/ks/release.jks" -storetype PKCS12 -alias gazetem -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$TMP_PW" -keypass "$TMP_PW" -dname "CN=Benim Gazetem gecici, C=TR"
+            echo "KEYSTORE_PASSWORD=$TMP_PW" >> "$GITHUB_ENV"
+            echo "UYARI: KEYSTORE_B64 sırrı yok, geçici anahtar üretildi." | tee keystore-uyari.txt
+          fi
+          echo "KEYSTORE_PATH=$RUNNER_TEMP/ks/release.jks" >> "$GITHUB_ENV"
+          ls -la fonts
+      - name: Android SDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+      - name: APK derle (imzalı)
+        id: apk
+        run: |
+          set -o pipefail
+          gradle --no-daemon --stacktrace :app:assembleRelease 2>&1 | tee build.log
+          cp app/build/outputs/apk/release/app-release.apk "BenimGazetem.apk"
+      - name: Kaynak testi ve örnek PDF
+        id: check
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 35
+        run: |
+          set -o pipefail
+          gradle --no-daemon :pdfcheck:run --args="ci-out fonts" 2>&1 | tee check.log
+      - name: Kayıtları ci-logs dalına yaz
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/logs
+          [ -f build.log ] && tail -c 250000 build.log > /tmp/logs/build.log
+          [ -f check.log ] && tail -c 250000 check.log > /tmp/logs/check.log
+          cp ci-out/kaynak-raporu.md /tmp/logs/ 2>/dev/null || true
+          echo "run=${GITHUB_RUN_NUMBER} apk=${{ steps.apk.outcome }} check=${{ steps.check.outcome }} sha=${GITHUB_SHA}" > /tmp/logs/status.txt
+          cd /tmp/logs && git init -q && git checkout -q -b ci-logs && git add -A && git -c user.name=ci -c user.email=ci@local commit -qm "run ${GITHUB_RUN_NUMBER}"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" ci-logs
+      - name: Sürüm yayınla
+        if: steps.apk.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "İmzalı APK: BenimGazetem.apk (sürüm 1.${GITHUB_RUN_NUMBER})."
+            [ -f keystore-uyari.txt ] && echo "Not: kalıcı imza anahtarı tanımlı değil; bu APK geçici anahtarla imzalandı."
+            echo
+            if [ -f ci-out/kaynak-raporu.md ]; then grep -E "Çalışan kaynak|^- (Haber|Metinli|Köşe|Makale|Gündem)" ci-out/kaynak-raporu.md; fi
+          } > notes.md
+          files="BenimGazetem.apk"
+          for f in ci-out/*.pdf ci-out/kaynak-raporu.md; do [ -f "$f" ] && files="$files $f"; done
+          gh release create "v${GITHUB_RUN_NUMBER}" $files --title "Benim Gazetem 1.${GITHUB_RUN_NUMBER}" --notes-file notes.md

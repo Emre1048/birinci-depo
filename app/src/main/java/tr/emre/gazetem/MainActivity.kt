@@ -1,0 +1,476 @@
+package tr.emre.gazetem
+
+import android.Manifest
+import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings as AndroidSettings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import tr.emre.gazetem.core.*
+import tr.emre.gazetem.core.Text as T
+import androidx.compose.material3.Text
+import androidx.compose.foundation.horizontalScroll
+import tr.emre.gazetem.data.EditionRow
+import tr.emre.gazetem.data.Repo
+import tr.emre.gazetem.work.Drive
+import tr.emre.gazetem.work.Generator
+import tr.emre.gazetem.work.Progress
+import tr.emre.gazetem.work.Scheduler
+import java.io.File
+import java.time.LocalDate
+
+class App : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        Generator.channels(this)
+        runCatching { Scheduler.scheduleAll(this) }
+    }
+}
+
+private val Paper = lightColorScheme(
+    primary = Color(0xFF1F1F1F), onPrimary = Color.White, secondary = Color(0xFF5E5E5E),
+    background = Color(0xFFFAF8F4), surface = Color(0xFFFAF8F4), surfaceVariant = Color(0xFFEFECE6),
+    primaryContainer = Color(0xFFE9E5DD), onPrimaryContainer = Color(0xFF1F1F1F), error = Color(0xFFA32D2D),
+)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { MaterialTheme(colorScheme = Paper) { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Root() } } }
+    }
+}
+
+private enum class Tab(val label: String) { BUGUN("Bugün"), ARSIV("Arşiv"), KAYNAK("Kaynaklar"), AYAR("Ayarlar") }
+
+@Composable
+private fun Root() {
+    val ctx = LocalContext.current
+    var tab by remember { mutableStateOf(Tab.BUGUN) }
+    val notif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(Unit) { if (Build.VERSION.SDK_INT >= 33) notif.launch(Manifest.permission.POST_NOTIFICATIONS) }
+    Scaffold(bottomBar = {
+        NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceVariant) {
+            Tab.values().forEach { t ->
+                NavigationBarItem(selected = tab == t, onClick = { tab = t }, label = { Text(t.label) }, icon = {
+                    Icon(when (t) { Tab.BUGUN -> Icons.Default.Home; Tab.ARSIV -> Icons.Default.DateRange; Tab.KAYNAK -> Icons.Default.List; Tab.AYAR -> Icons.Default.Settings }, null)
+                })
+            }
+        }
+    }) { pad ->
+        Box(Modifier.padding(pad)) {
+            when (tab) {
+                Tab.BUGUN -> TodayScreen { tab = Tab.KAYNAK }
+                Tab.ARSIV -> ArchiveScreen()
+                Tab.KAYNAK -> SourcesScreen()
+                Tab.AYAR -> SettingsScreen()
+            }
+        }
+    }
+}
+
+// ---------------- ortak ----------------
+@Composable
+private fun <T> loadState(key: Any?, block: suspend () -> T): T? {
+    val version by Progress.version.collectAsState()
+    var v by remember { mutableStateOf<T?>(null) }
+    LaunchedEffect(key, version) { v = withContext(Dispatchers.IO) { block() } }
+    return v
+}
+
+private fun openPdf(ctx: Context, path: String) {
+    val f = File(path); if (!f.exists()) return
+    val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+    val i = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/pdf").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    runCatching { ctx.startActivity(Intent.createChooser(i, "PDF'i aç")) }
+}
+
+private fun sharePdf(ctx: Context, path: String) {
+    val f = File(path); if (!f.exists()) return
+    val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+    val i = Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    runCatching { ctx.startActivity(Intent.createChooser(i, "Paylaş / Drive'a kaydet")) }
+}
+
+@Composable
+private fun SectionTitle(s: String) = Text(s, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(top = 16.dp, bottom = 6.dp))
+
+@Composable
+private fun Pill(text: String, ok: Boolean) {
+    val bg = if (ok) Color(0xFFEAF3DE) else Color(0xFFFCEBEB); val fg = if (ok) Color(0xFF27500A) else Color(0xFF791F1F)
+    Surface(color = bg, shape = RoundedCornerShape(8.dp)) { Text(text, color = fg, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) }
+}
+
+// ---------------- Bugün ----------------
+@Composable
+private fun TodayScreen(goSources: () -> Unit) {
+    val ctx = LocalContext.current
+    val running by Progress.running.collectAsState()
+    val ptext by Progress.text.collectAsState()
+    val err by Progress.lastError.collectAsState()
+    val editions = loadState("ed") { Repo.get(ctx).editions(20) } ?: emptyList()
+    val runs = loadState("runs") { Repo.get(ctx).latestRuns() } ?: emptyMap()
+    val repo = remember { Repo.get(ctx) }
+    val today = LocalDate.now(T.ZONE).toString()
+    val morning = editions.firstOrNull { it.date == today && it.type == EditionType.SABAH }
+    val evening = editions.firstOrNull { it.date == today && it.type == EditionType.AKSAM }
+    val last = editions.firstOrNull()
+    val failing = runs.values.count { !it.first.ok }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text("Benim Gazetem", fontFamily = FontFamily.Serif, fontSize = 30.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text(T.fmtLongDate(LocalDate.now(T.ZONE)).substringBeforeLast(' '), fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
+        }
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), thickness = 1.5.dp, color = Color(0xFF1F1F1F))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            EditionCard("Sabah ${repo.morningTime()}", morning, Modifier.weight(1f))
+            EditionCard("Akşam ${repo.eveningTime()}", evening, Modifier.weight(1f))
+        }
+        if (running) {
+            Card(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                Column(Modifier.padding(14.dp)) {
+                    Text("Hazırlanıyor", fontWeight = FontWeight.Medium); Text(ptext, fontSize = 13.sp, color = MaterialTheme.colorScheme.secondary)
+                    LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
+                }
+            }
+        }
+        err?.let { Text("Son hata: $it", color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp)) }
+        if (last != null) {
+            SectionTitle("Son baskı · ${if (last.type == EditionType.SABAH) "Sabah" else "Akşam"} ${last.date}")
+            Row2("Haberler", "${last.news}"); Row2("Köşe yazıları", "${last.columns}"); Row2("Makaleler", "${last.articles}"); Row2("Sayfa", "${last.pages}")
+            if (last.drive.isNotBlank()) Row2("Drive", last.drive)
+            if (last.gaps.isNotEmpty()) {
+                var open by remember { mutableStateOf(false) }
+                Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 8.dp)) { Text("Eksikler (${last.gaps.size})", Modifier.weight(1f)); Icon(if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null) }
+                if (open) last.gaps.forEach { Text("• $it", fontSize = 13.sp, modifier = Modifier.padding(bottom = 4.dp)) }
+            }
+        }
+        if (failing > 0) Row(Modifier.fillMaxWidth().clickable { goSources() }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Warning, null, tint = MaterialTheme.colorScheme.error); Spacer(Modifier.width(8.dp))
+            Text("$failing kaynak son denemede hata verdi", color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f)); Icon(Icons.Default.KeyboardArrowRight, null)
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(onClick = { last?.files?.firstOrNull()?.let { openPdf(ctx, it) } }, enabled = last != null, modifier = Modifier.weight(1f)) { Text("PDF'i aç") }
+            OutlinedButton(onClick = { last?.files?.firstOrNull()?.let { sharePdf(ctx, it) } }, enabled = last != null, modifier = Modifier.weight(1f)) { Text("Paylaş") }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onClick = { Scheduler.enqueue(ctx, EditionType.SABAH, true) }, enabled = !running, modifier = Modifier.weight(1f)) { Text("Sabah üret") }
+            Button(onClick = { Scheduler.enqueue(ctx, EditionType.AKSAM, true) }, enabled = !running, modifier = Modifier.weight(1f)) { Text("Akşam üret") }
+        }
+        Text("Akşam eki gece yarısından sonra üretilirse bir önceki günün gelişmelerini getirir.", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(top = 8.dp))
+    }
+}
+
+@Composable
+private fun Row2(a: String, b: String) = Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) { Text(a, Modifier.weight(1f)); Text(b, color = MaterialTheme.colorScheme.secondary) }
+
+@Composable
+private fun EditionCard(title: String, e: EditionRow?, modifier: Modifier) {
+    val ctx = LocalContext.current
+    Card(modifier.clickable(enabled = e != null) { e?.files?.firstOrNull()?.let { openPdf(ctx, it) } }, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+        Column(Modifier.padding(12.dp)) {
+            Text(title, fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
+            if (e != null) {
+                Text("${e.news} haber · ${e.pages} s.", fontWeight = FontWeight.Medium, fontSize = 16.sp)
+                Text(if (e.drive.startsWith("Drive'a")) "Hazır · Drive'da" else "Hazır", fontSize = 12.sp, color = Color(0xFF3B6D11))
+            } else {
+                Text("Bekliyor", fontWeight = FontWeight.Medium, fontSize = 16.sp)
+                Text("Henüz üretilmedi", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
+            }
+        }
+    }
+}
+
+// ---------------- Arşiv ----------------
+@Composable
+private fun ArchiveScreen() {
+    val ctx = LocalContext.current
+    val editions = loadState("arsiv") { Repo.get(ctx).editions() } ?: emptyList()
+    var report by remember { mutableStateOf<EditionRow?>(null) }
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        item { Text("Arşiv", fontFamily = FontFamily.Serif, fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 14.dp)) }
+        if (editions.isEmpty()) item { Text("Henüz baskı yok. Bugün sekmesinden ilk baskıyı üretebilirsin.", color = MaterialTheme.colorScheme.secondary) }
+        items(editions, key = { it.id }) { e ->
+            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).clickable { e.files.firstOrNull()?.let { openPdf(ctx, it) } }) {
+                        Text("${e.date} · ${if (e.type == EditionType.SABAH) "Sabah" else "Akşam"}", fontWeight = FontWeight.Medium)
+                        Text("${e.news} haber · ${e.columns} köşe · ${e.articles} makale · ${e.pages} sayfa", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
+                    }
+                    IconButton(onClick = { report = e }) { Icon(Icons.Default.Info, "Rapor") }
+                    IconButton(onClick = { e.files.firstOrNull()?.let { sharePdf(ctx, it) } }) { Icon(Icons.Default.Share, "Paylaş") }
+                }
+                if (e.files.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    e.files.drop(1).forEach { f ->
+                        AssistChip(onClick = { openPdf(ctx, f) }, label = { Text(File(f).nameWithoutExtension.substringAfterLast(" - "), fontSize = 12.sp) })
+                    }
+                }
+                HorizontalDivider(Modifier.padding(top = 6.dp))
+            }
+        }
+    }
+    report?.let { e ->
+        val runs = loadState(e.id) { Repo.get(ctx).runsFor(e.id) } ?: emptyList()
+        AlertDialog(onDismissRequest = { report = null }, confirmButton = { TextButton({ report = null }) { Text("Kapat") } },
+            title = { Text("Baskı raporu") }, text = {
+                LazyColumn(Modifier.heightIn(max = 480.dp)) {
+                    if (e.gaps.isNotEmpty()) item { Text("Eksikler", fontWeight = FontWeight.Medium) }
+                    items(e.gaps) { Text("• $it", fontSize = 13.sp) }
+                    item { Text("Kaynaklar", fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp)) }
+                    items(runs) { r -> Text(r.line(), fontSize = 12.sp, color = if (r.ok) Color.Unspecified else MaterialTheme.colorScheme.error) }
+                }
+            })
+    }
+}
+
+// ---------------- Kaynaklar ----------------
+@Composable
+private fun SourcesScreen() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val repo = remember { Repo.get(ctx) }
+    var reload by remember { mutableStateOf(0) }
+    val sources = loadState(reload) { repo.sources() } ?: emptyList()
+    val runs = loadState("r$reload") { repo.latestRuns() } ?: emptyMap()
+    var filter by remember { mutableStateOf(Kind.HABER) }
+    var editing by remember { mutableStateOf<Source?>(null) }
+    val running by Progress.running.collectAsState()
+    val ptext by Progress.text.collectAsState()
+    var testResult by remember { mutableStateOf<List<FetchReport>?>(null) }
+
+    fun test(list: List<Source>) = scope.launch {
+        testResult = withContext(Dispatchers.IO) { Generator.testSources(ctx, list) }; reload++
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+            item {
+                Text("Kaynaklar", fontFamily = FontFamily.Serif, fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 14.dp))
+                Row(Modifier.horizontalScrollCompat(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Kind.values().forEach { k -> FilterChip(selected = filter == k, onClick = { filter = k }, label = { Text(k.label) }) }
+                }
+                Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(onClick = { editing = Source("yeni-" + System.currentTimeMillis(), "", filter, if (filter == Kind.HABER) "Türkiye" else filter.label, SrcType.RSS, "https://") }, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.Add, null); Spacer(Modifier.width(4.dp)); Text("Kaynak ekle")
+                    }
+                    OutlinedButton(onClick = { test(sources.filter { it.enabled && it.kind == filter }) }, enabled = !running, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(4.dp)); Text("Bunları test et")
+                    }
+                }
+                if (running) Text(ptext, fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
+            }
+            items(sources.filter { it.kind == filter }, key = { it.id }) { s ->
+                val r = runs[s.id]?.first
+                Row(Modifier.fillMaxWidth().clickable { editing = s }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(s.name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (s.enabled) Color.Unspecified else MaterialTheme.colorScheme.secondary)
+                        Text("${s.type} · ${s.category}" + (r?.let { " · " + if (it.ok) "${it.items} öğe" else (it.error ?: "hata") } ?: " · henüz denenmedi"),
+                            fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    when { !s.enabled -> Pill("Kapalı", false); r == null -> {}; r.ok -> Pill("Çalışıyor", true); r.robotsBlocked -> Pill("robots", false); else -> Pill("Hata", false) }
+                }
+                HorizontalDivider()
+            }
+            item { Spacer(Modifier.height(80.dp)) }
+        }
+    }
+    editing?.let { s ->
+        SourceDialog(s, onDismiss = { editing = null },
+            onSave = { n -> scope.launch { withContext(Dispatchers.IO) { repo.upsert(n) }; editing = null; reload++ } },
+            onDelete = { scope.launch { withContext(Dispatchers.IO) { repo.delete(s.id) }; editing = null; reload++ } },
+            onTest = { n -> scope.launch { withContext(Dispatchers.IO) { repo.upsert(n) }; editing = null; test(listOf(n)) } })
+    }
+    testResult?.let { res ->
+        AlertDialog(onDismissRequest = { testResult = null }, confirmButton = { TextButton({ testResult = null }) { Text("Tamam") } },
+            title = { Text("Test sonucu") }, text = {
+                LazyColumn(Modifier.heightIn(max = 480.dp)) { items(res) { r -> Text(r.line(), fontSize = 13.sp, modifier = Modifier.padding(vertical = 3.dp), color = if (r.ok) Color.Unspecified else MaterialTheme.colorScheme.error) } }
+            })
+    }
+}
+
+@Composable
+private fun Modifier.horizontalScrollCompat(): Modifier = this.then(Modifier.horizontalScroll(rememberScrollState()))
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SourceDialog(s: Source, onDismiss: () -> Unit, onSave: (Source) -> Unit, onDelete: () -> Unit, onTest: (Source) -> Unit) {
+    var name by remember { mutableStateOf(s.name) }
+    var url by remember { mutableStateOf(s.url) }
+    var category by remember { mutableStateOf(s.category) }
+    var author by remember { mutableStateOf(s.author) }
+    var pattern by remember { mutableStateOf(s.linkPattern) }
+    var extra by remember { mutableStateOf(s.extra) }
+    var license by remember { mutableStateOf(s.license) }
+    var type by remember { mutableStateOf(s.type) }
+    var kind by remember { mutableStateOf(s.kind) }
+    var full by remember { mutableStateOf(s.fullText) }
+    var enabled by remember { mutableStateOf(s.enabled) }
+    fun build() = s.copy(name = name.trim().ifEmpty { T.host(url) }, url = url.trim(), category = category.trim(), author = author.trim(), linkPattern = pattern.trim(),
+        extra = extra.trim(), license = license.trim(), type = type, kind = kind, fullText = full, enabled = enabled)
+    AlertDialog(onDismissRequest = onDismiss,
+        confirmButton = { TextButton({ onSave(build()) }, enabled = url.startsWith("http")) { Text("Kaydet") } },
+        dismissButton = { Row { TextButton(onDelete) { Text("Sil", color = MaterialTheme.colorScheme.error) }; TextButton({ onTest(build()) }) { Text("Kaydet ve test et") } } },
+        title = { Text(if (s.name.isEmpty()) "Yeni kaynak" else "Kaynağı düzenle") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(name, { name = it }, label = { Text("Ad") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(url, { url = it }, label = { Text("Adres (RSS/Atom ya da HTML sayfa)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text("Tür", fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+                Row(Modifier.horizontalScrollCompat(), horizontalArrangement = Arrangement.spacedBy(4.dp)) { SrcType.values().forEach { t -> FilterChip(type == t, { type = t }, { Text(t.name) }) } }
+                Text("Bölüm", fontSize = 12.sp)
+                Row(Modifier.horizontalScrollCompat(), horizontalArrangement = Arrangement.spacedBy(4.dp)) { Kind.values().forEach { k -> FilterChip(kind == k, { kind = k }, { Text(k.label) }) } }
+                if (kind == Kind.HABER) {
+                    Row(Modifier.horizontalScrollCompat(), horizontalArrangement = Arrangement.spacedBy(4.dp)) { DefaultSources.NEWS_CATEGORIES.forEach { c -> FilterChip(category == c, { category = c }, { Text(c) }) } }
+                } else OutlinedTextField(category, { category = it }, label = { Text("Kategori") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (kind == Kind.KOSE) OutlinedTextField(author, { author = it }, label = { Text("Yazar") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (type == SrcType.HTML) OutlinedTextField(pattern, { pattern = it }, label = { Text("Bağlantı deseni (regex, boşsa otomatik)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (type == SrcType.WIKI) OutlinedTextField(extra, { extra = it }, label = { Text("Madde başlıkları (| ile)") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(license, { license = it }, label = { Text("Lisans / izin notu") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(verticalAlignment = Alignment.CenterVertically) { Switch(full, { full = it }); Spacer(Modifier.width(8.dp)); Text(if (kind == Kind.HABER) "Haber sayfasını açıp metin al" else "Tam metin (izinli/açık lisans)", fontSize = 13.sp) }
+                Row(verticalAlignment = Alignment.CenterVertically) { Switch(enabled, { enabled = it }); Spacer(Modifier.width(8.dp)); Text("Etkin", fontSize = 13.sp) }
+            }
+        })
+}
+
+// ---------------- Ayarlar ----------------
+@Composable
+private fun SettingsScreen() {
+    val ctx = LocalContext.current
+    val repo = remember { Repo.get(ctx) }
+    val scope = rememberCoroutineScope()
+    val week = remember { Extras.weekStart(LocalDate.now(T.ZONE)).toString() }
+    var morning by remember { mutableStateOf(repo.morningTime()) }
+    var evening by remember { mutableStateOf(repo.eveningTime()) }
+    var autoM by remember { mutableStateOf(repo.getBool("autoMorning", true)) }
+    var autoE by remember { mutableStateOf(repo.getBool("autoEvening", true)) }
+    var target by remember { mutableStateOf(repo.getInt("targetNews", 60).toString()) }
+    var min by remember { mutableStateOf(repo.getInt("minNews", 50).toString()) }
+    var words by remember { mutableStateOf(repo.getInt("newsWords", 150).toString()) }
+    var arts by remember { mutableStateOf(repo.getInt("articleTarget", 20).toString()) }
+    var split by remember { mutableStateOf(repo.getBool("split", true)) }
+    val cur = remember { repo.theme(week) }
+    val auto = remember { Extras.themeFor(LocalDate.now(T.ZONE), null) }
+    var themeName by remember { mutableStateOf(cur?.first ?: "") }
+    var themeTitles by remember { mutableStateOf(cur?.second?.joinToString(" | ") ?: "") }
+    var drive by remember { mutableStateOf(repo.getBool("drive", false)) }
+    var folder by remember { mutableStateOf(repo.get("driveFolder", Repo.DEFAULT_DRIVE_FOLDER)) }
+    var driveMsg by remember { mutableStateOf("") }
+    var saved by remember { mutableStateOf(false) }
+
+    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        driveMsg = if (r.resultCode == android.app.Activity.RESULT_OK) "Drive izni verildi." else "Drive izni verilmedi."
+    }
+
+    fun save() {
+        repo.set("morning", morning.trim()); repo.set("evening", evening.trim()); repo.setBool("autoMorning", autoM); repo.setBool("autoEvening", autoE)
+        target.toIntOrNull()?.let { repo.set("targetNews", it.coerceIn(10, 150).toString()) }
+        min.toIntOrNull()?.let { repo.set("minNews", it.coerceIn(5, 150).toString()) }
+        words.toIntOrNull()?.let { repo.set("newsWords", it.coerceIn(30, 600).toString()) }
+        arts.toIntOrNull()?.let { repo.set("articleTarget", it.coerceIn(5, 40).toString()) }
+        repo.setBool("split", split); repo.setBool("drive", drive); repo.set("driveFolder", folder.trim())
+        repo.setTheme(week, themeName, themeTitles.split('|').map { it.trim() }.filter { it.isNotEmpty() }.joinToString("|"))
+        Scheduler.scheduleAll(ctx); saved = true
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Text("Ayarlar", fontFamily = FontFamily.Serif, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        SectionTitle("Baskı saatleri (Türkiye saati)")
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(morning, { morning = it; saved = false }, label = { Text("Sabah") }, singleLine = true, modifier = Modifier.weight(1f))
+            OutlinedTextField(evening, { evening = it; saved = false }, label = { Text("Akşam") }, singleLine = true, modifier = Modifier.weight(1f))
+        }
+        SwitchRow("Sabah baskısını otomatik üret", autoM) { autoM = it; saved = false }
+        SwitchRow("Akşam ekini otomatik üret", autoE) { autoE = it; saved = false }
+        if (!Scheduler.canExact(ctx)) TextButton({ runCatching { ctx.startActivity(Intent(AndroidSettings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + ctx.packageName))) } }) { Text("Tam saatli alarm iznini ver") }
+        val pm = ctx.getSystemService(PowerManager::class.java)
+        if (!pm.isIgnoringBatteryOptimizations(ctx.packageName)) TextButton({
+            runCatching { ctx.startActivity(Intent(AndroidSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + ctx.packageName))) }
+        }) { Text("Pil kısıtlamasını kaldır (saatinde üretim için önerilir)") }
+
+        SectionTitle("İçerik")
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            NumField("Hedef haber", target, Modifier.weight(1f)) { target = it; saved = false }
+            NumField("En az haber", min, Modifier.weight(1f)) { min = it; saved = false }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            NumField("Haber metni (kelime)", words, Modifier.weight(1f)) { words = it; saved = false }
+            NumField("Makale hedefi", arts, Modifier.weight(1f)) { arts = it; saved = false }
+        }
+        SwitchRow("Ayrı PDF'ler de üret (haber / köşe / makale)", split) { split = it; saved = false }
+
+        SectionTitle("Haftanın konusu ($week haftası)")
+        Text("Boş bırakırsan sıradaki konu kullanılır: ${auto.name}", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
+        OutlinedTextField(themeName, { themeName = it; saved = false }, label = { Text("Konu") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(themeTitles, { themeTitles = it; saved = false }, label = { Text("Vikipedi maddeleri (| ile, günde biri)") }, modifier = Modifier.fillMaxWidth())
+
+        SectionTitle("Google Drive")
+        SwitchRow("Her baskıyı Drive'a yükle", drive) { drive = it; saved = false }
+        OutlinedTextField(folder, { folder = it; saved = false }, label = { Text("Drive klasör kimliği") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedButton(onClick = {
+            Drive.authorize(ctx).addOnSuccessListener { r ->
+                val pi = r.pendingIntent
+                if (r.hasResolution() && pi != null) consent.launch(IntentSenderRequest.Builder(pi.intentSender).build()) else driveMsg = "Drive bağlı."
+            }.addOnFailureListener { e -> driveMsg = "Bağlanamadı: ${e.message}. Google Cloud'da OAuth istemcisi gerekiyor (README)." }
+        }, modifier = Modifier.padding(top = 6.dp)) { Text("Drive'a bağlan") }
+        if (driveMsg.isNotEmpty()) Text(driveMsg, fontSize = 12.sp)
+        Text("PDF'ler ayrıca telefonda İndirilenler/Benim Gazetem klasörüne kaydedilir.", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(top = 4.dp))
+
+        Spacer(Modifier.height(16.dp))
+        Button(onClick = { scope.launch { withContext(Dispatchers.IO) { save() } } }, modifier = Modifier.fillMaxWidth()) { Text(if (saved) "Kaydedildi" else "Kaydet") }
+        SectionTitle("Bakım")
+        var confirm by remember { mutableStateOf(false) }
+        OutlinedButton(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth()) { Text("Varsayılan kaynakları geri yükle") }
+        if (confirm) AlertDialog(onDismissRequest = { confirm = false },
+            confirmButton = { TextButton({ scope.launch { withContext(Dispatchers.IO) { repo.resetDefaults() }; confirm = false; Progress.version.value++ } }) { Text("Geri yükle") } },
+            dismissButton = { TextButton({ confirm = false }) { Text("Vazgeç") } },
+            text = { Text("Eklediğin ve düzenlediğin kaynaklar silinip varsayılan liste yüklenecek. Arşiv etkilenmez.") })
+        Text("Sürüm ${ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName} · yapay zekâ kullanmaz; robots.txt ve yayıncı engellerine uyar.",
+            fontSize = 11.sp, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(vertical = 16.dp))
+    }
+}
+
+@Composable
+private fun SwitchRow(text: String, v: Boolean, on: (Boolean) -> Unit) = Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Text(text, Modifier.weight(1f)); Switch(v, on)
+}
+
+@Composable
+private fun NumField(label: String, v: String, modifier: Modifier, on: (String) -> Unit) =
+    OutlinedTextField(v, { on(it.filter { c -> c.isDigit() }) }, label = { Text(label) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = modifier)
