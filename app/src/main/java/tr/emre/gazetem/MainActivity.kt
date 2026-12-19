@@ -273,6 +273,8 @@ private fun SourcesScreen() {
     val running by Progress.running.collectAsState()
     val ptext by Progress.text.collectAsState()
     var testResult by remember { mutableStateOf<List<FetchReport>?>(null) }
+    var discover by remember { mutableStateOf(false) }
+    if (discover) DiscoverDialog(sources, onClose = { discover = false; reload++ })
 
     fun test(list: List<Source>) = scope.launch {
         testResult = withContext(Dispatchers.IO) { Generator.testSources(ctx, list) }; reload++
@@ -293,6 +295,7 @@ private fun SourcesScreen() {
                         Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(4.dp)); Text("Bunları test et")
                     }
                 }
+                Button(onClick = { discover = true }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Search, null); Spacer(Modifier.width(6.dp)); Text("Kaynak bul (konu ya da site)") }
                 if (running) Text(ptext, fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
             }
             items(sources.filter { it.kind == filter }, key = { it.id }) { s ->
@@ -474,3 +477,128 @@ private fun SwitchRow(text: String, v: Boolean, on: (Boolean) -> Unit) = Row(Mod
 @Composable
 private fun NumField(label: String, v: String, modifier: Modifier, on: (String) -> Unit) =
     OutlinedTextField(v, { on(it.filter { c -> c.isDigit() }) }, label = { Text(label) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = modifier)
+
+
+// ---------------- Kaynak bul ----------------
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DiscoverDialog(existing: List<Source>, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val repo = remember { Repo.get(ctx) }
+    var siteMode by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf("") }
+    val results = remember { mutableStateListOf<Discovery.Candidate>() }
+    val sites = remember { mutableStateListOf<String>() }
+    val scanned = remember { mutableStateListOf<String>() }
+    val selected = remember { mutableStateListOf<String>() }
+    var kind by remember { mutableStateOf(Kind.HABER) }
+    var category by remember { mutableStateOf("Türkiye") }
+    var info by remember { mutableStateOf("") }
+    val have = remember(existing) { existing.map { T.urlKey(it.url) + it.kind }.toSet() }
+    fun key(c: Discovery.Candidate) = c.entry.url + "|" + c.entry.kind + "|" + c.entry.type + "|" + c.entry.pattern
+
+    fun scanSite(u: String) = scope.launch {
+        busy = "Taranıyor: ${T.host(u)}"
+        val found = withContext(Dispatchers.IO) { runCatching { Discovery.fromSite(u, kind, category) }.getOrDefault(emptyList()) }
+        val keys = results.map { key(it) }.toSet()
+        results += found.filter { key(it) !in keys }
+        scanned += u; busy = ""
+        if (found.none { it.probe?.ok == true }) info = "${T.host(u)}: kullanılabilir RSS ya da yazı bağlantısı bulunamadı."
+    }
+
+    fun doSearch() = scope.launch {
+        results.clear(); sites.clear(); scanned.clear(); selected.clear(); info = ""
+        if (siteMode) { scanSite(query); return@launch }
+        busy = "Katalogda aranıyor"
+        val entries = Discovery.search(query)
+        if (entries.isNotEmpty()) {
+            busy = "Test ediliyor: 0/${entries.size}"
+            val probed = withContext(Dispatchers.IO) { Discovery.probeAll(entries) { n -> busy = "Test ediliyor: $n/${entries.size}" } }
+            results += probed.sortedWith(compareByDescending<Discovery.Candidate> { it.probe?.fresh == true }.thenByDescending { it.probe?.ok == true })
+        }
+        busy = "Vikipedi'ye bakılıyor"
+        withContext(Dispatchers.IO) { runCatching { Discovery.wikiCandidate(query) }.getOrNull() }?.let { results += it }
+        val ts = withContext(Dispatchers.IO) { runCatching { Discovery.topicSites(query) }.getOrDefault(emptyList()) }
+        sites += ts
+        busy = ""
+        if (results.isEmpty() && sites.isEmpty()) info = "Bu konu için katalogda kaynak yok. Bildiğin bir siteyi “Site adresinden” sekmesinde tarayabilirsin."
+    }
+
+    androidx.compose.ui.window.Dialog(onDismissRequest = onClose, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize().padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Kaynak bul", fontFamily = FontFamily.Serif, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    IconButton(onClose) { Icon(Icons.Default.Close, "Kapat") }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(!siteMode, { siteMode = false }, { Text("Konuya göre") })
+                    FilterChip(siteMode, { siteMode = true }, { Text("Site adresinden") })
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(query, { query = it }, singleLine = true, modifier = Modifier.weight(1f),
+                        label = { Text(if (siteMode) "Site adresi (ör. ornekhaber.com)" else "Konu (ör. savunma, tiyatro, Stoacılık)") })
+                    Spacer(Modifier.width(8.dp))
+                    Button(onClick = { doSearch() }, enabled = query.isNotBlank() && busy.isEmpty()) { Text("Ara") }
+                }
+                if (siteMode) {
+                    Text("Bulunanlar hangi bölüme eklensin?", fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+                    Row(Modifier.horizontalScrollCompat(), horizontalArrangement = Arrangement.spacedBy(4.dp)) { Kind.values().forEach { k -> FilterChip(kind == k, { kind = k; if (k != Kind.HABER) category = k.label }, { Text(k.label) }) } }
+                    if (kind == Kind.HABER) Row(Modifier.horizontalScrollCompat(), horizontalArrangement = Arrangement.spacedBy(4.dp)) { DefaultSources.NEWS_CATEGORIES.forEach { c -> FilterChip(category == c, { category = c }, { Text(c) }) } }
+                }
+                if (busy.isNotEmpty()) { LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp)); Text(busy, fontSize = 12.sp) }
+                if (info.isNotEmpty()) Text(info, fontSize = 13.sp, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(top = 6.dp))
+                LazyColumn(Modifier.weight(1f).padding(top = 6.dp)) {
+                    items(results, key = { key(it) }) { c ->
+                        val p = c.probe
+                        val added = (T.urlKey(c.entry.url) + c.entry.kind) in have && c.entry.type != SrcType.WIKI
+                        val k = key(c)
+                        val usable = p?.ok == true && !added
+                        Row(Modifier.fillMaxWidth().clickable(enabled = usable) { if (k in selected) selected.remove(k) else selected.add(k) }.padding(vertical = 8.dp), verticalAlignment = Alignment.Top) {
+                            val onC: ((Boolean) -> Unit)? = if (usable) ({ v: Boolean -> if (v) selected.add(k) else selected.remove(k) }) else null
+                            Checkbox(checked = k in selected || added, onCheckedChange = onC, enabled = usable)
+                            Column(Modifier.weight(1f)) {
+                                Text(c.entry.name, fontWeight = FontWeight.Medium)
+                                Text("${c.entry.type} · ${c.entry.kind.label} · ${c.entry.category} · " + (p?.summary() ?: "test edilmedi"), fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
+                                if (c.note.isNotEmpty()) Text(c.note, fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
+                                if (c.entry.type == SrcType.HTML && c.entry.pattern.isNotEmpty()) Text("Desen: ${c.entry.pattern}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.secondary)
+                                p?.samples?.firstOrNull()?.let { Text("“$it”", fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            when {
+                                added -> Pill("Ekli", true)
+                                p == null -> {}
+                                p.robotsBlocked -> Pill("robots", false)
+                                !p.ok -> Pill(if (p.status == 403) "Engelli" else "Hata", false)
+                                c.entry.type == SrcType.HTML -> Pill("Tarama", true)
+                                p.fresh || p.lastPublished == null -> Pill("Taze", true)
+                                else -> Pill("Durgun", false)
+                            }
+                        }
+                        HorizontalDivider()
+                    }
+                    if (sites.isNotEmpty()) {
+                        item { Text("Konuyla ilgili siteler (Vikipedi maddesinin dış bağlantıları)", fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)) }
+                        items(sites, key = { "site-$it" }) { u ->
+                            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(T.host(u), Modifier.weight(1f))
+                                if (u in scanned) Text("tarandı", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
+                                else TextButton({ scanSite(u) }, enabled = busy.isEmpty()) { Text("Tara") }
+                            }
+                        }
+                    }
+                }
+                Button(onClick = {
+                    val chosen = results.filter { key(it) in selected }
+                    scope.launch {
+                        withContext(Dispatchers.IO) { chosen.forEach { repo.upsert(Discovery.toSource(it.entry)) } }
+                        onClose()
+                    }
+                }, enabled = selected.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text("Seçilenleri kaynaklara ekle (${selected.size})") }
+                Text("Yapay zekâ kullanılmaz: konu, yerleşik kaynak kataloğunda ve Vikipedi'de aranır; siteler robots.txt'ye uyularak taranır.", fontSize = 11.sp, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(top = 6.dp))
+            }
+        }
+    }
+}

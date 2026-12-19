@@ -69,6 +69,22 @@ fun main(args: Array<String>) {
             md.append("\nPDF ${part.title} HATA: ${e}\n```\n${e.stackTrace.take(12).joinToString("\n")}\n```\n")
         }
     }
+    // ---- Kaynak bul: katalog ve site keşfi testi ----
+    try {
+        md.append("\n\n## Kaynak bul kataloğu\n\n")
+        val cands = Discovery.probeAll(Discovery.CATALOG)
+        md.append("Çalışan: ${cands.count { it.probe?.ok == true }} / ${cands.size} · taze: ${cands.count { it.probe?.fresh == true }}\n\n")
+        cands.sortedBy { it.probe?.ok == true }.forEach { c -> md.append("- ${if (c.probe?.ok == true) "✅" else "❌"} ${c.entry.name} — ${c.probe?.summary()} · ${c.entry.url}\n") }
+        md.append("\n### Siteden keşif\n\n")
+        for (site in listOf("esgazete.com", "arkeofili.com", "www.hurriyet.com.tr/yazarlar/ertugrul-ozkok/")) {
+            val r = Discovery.fromSite(site)
+            md.append("- $site → " + r.joinToString(" | ") { "${it.entry.type} ${it.entry.url.take(70)} ${it.entry.pattern} [${it.probe?.summary()}]" } + "\n")
+        }
+        md.append("\n### Konu: Stoacılık\n\n")
+        md.append("- Vikipedi: ${Discovery.wikiCandidate("Stoacılık")?.note}\n")
+        md.append("- Konuyla ilgili siteler: ${Discovery.topicSites("Stoacılık")}\n")
+        md.append("- Konu araması 'savunma': ${Discovery.search("savunma").map { it.name }}\n")
+    } catch (e: Throwable) { md.append("\nKeşif testi HATA: $e\n") }
     File(out, "kaynak-raporu.md").writeText(md.toString())
     println(md)
 }

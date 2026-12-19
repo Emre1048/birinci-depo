@@ -117,6 +117,15 @@ class Pipeline(
             val got = wikiArticles(wikiSrc, date, wikiTarget)
             articles += got.first; reports += got.second
         }
+        // kullanıcının eklediği Vikipedi kaynakları: her gün listeden bir madde
+        for (ws in enabled.filter { it.type == SrcType.WIKI && it.id != DefaultSources.WIKI_ARTICLES.id && it.extra.isNotBlank() }) {
+            val titles = ws.extra.split('|').map { it.trim() }.filter { it.isNotEmpty() }
+            val pick = titles.indices.map { (date.toEpochDay().toInt() + it) % titles.size }.map { titles[it] }
+                .firstOrNull { !history.seen(Text.urlKey(ws.url + it.replace(' ', '_')), Text.titleKey(it)) } ?: continue
+            val r = fetcher.fetch(ws, wikiTitles = listOf(pick))
+            reports += r.report
+            r.items.firstOrNull()?.let { if (fresh(it) || type == EditionType.SABAH) articles += it.copy(category = ws.category) }
+        }
         if (type == EditionType.SABAH && articles.size < settings.articleTarget) gaps += "Makale sayısı hedefin altında: ${articles.size}/${settings.articleTarget}."
 
         // 5) Ekler (yalnız sabah)

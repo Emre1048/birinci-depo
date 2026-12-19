@@ -42,11 +42,21 @@ object Generator {
         .setSmallIcon(R.drawable.ic_stat).setContentTitle("Benim Gazetem hazırlanıyor").setContentText(text)
         .setOngoing(true).setOnlyAlertOnce(true).setProgress(0, 0, true).build()
 
-    private fun notifyDone(ctx: Context, title: String, text: String) {
-        val pi = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val n = NotificationCompat.Builder(ctx, CH_DONE).setSmallIcon(R.drawable.ic_stat).setContentTitle(title).setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text)).setContentIntent(pi).setAutoCancel(true).build()
-        runCatching { ctx.getSystemService(NotificationManager::class.java).notify(2, n) }
+    private fun notifyDone(ctx: Context, title: String, text: String, pdf: File? = null, id: Int = 2) {
+        val app = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val b = NotificationCompat.Builder(ctx, CH_DONE).setSmallIcon(R.drawable.ic_stat).setContentTitle(title).setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text)).setAutoCancel(true)
+        if (pdf != null && pdf.exists()) {
+            val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", pdf)
+            val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/pdf")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            val share = Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Paylaş / Drive'a kaydet").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val piView = PendingIntent.getActivity(ctx, id * 10 + 1, view, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val piShare = PendingIntent.getActivity(ctx, id * 10 + 2, share, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            b.setContentIntent(piView).addAction(0, "PDF'i aç", piView).addAction(0, "Paylaş", piShare).addAction(0, "Uygulama", app)
+        } else b.setContentIntent(app)
+        runCatching { ctx.getSystemService(NotificationManager::class.java).notify(id, b.build()) }
     }
 
     fun editionDir(ctx: Context) = File(ctx.filesDir, "baskilar").apply { mkdirs() }
@@ -100,8 +110,9 @@ object Generator {
                 repo.setDrive(id, driveNote)
             }
             val fails = ed.reports.count { !it.ok }
-            notifyDone(ctx, "${type.label} hazır", "${ed.news.size} haber · ${ed.columns.size} köşe yazısı · ${ed.articles.size} makale · $pages sayfa" +
-                    (if (fails > 0) "\n$fails kaynak hata verdi." else "") + (if (driveNote.isNotEmpty()) "\n$driveNote" else ""))
+            notifyDone(ctx, "${type.label} hazır · dokun, PDF açılsın", "${ed.news.size} haber · ${ed.columns.size} köşe yazısı · ${ed.articles.size} makale · $pages sayfa" +
+                    (if (fails > 0) "\n$fails kaynak hata verdi." else "") + (if (driveNote.isNotEmpty()) "\n$driveNote" else ""),
+                files.firstOrNull(), if (type == EditionType.SABAH) 2 else 3)
             step("Hazır")
             return id
         } catch (e: Throwable) {
