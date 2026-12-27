@@ -4,4 +4,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "BenimGazetem"
-include(":core", ":pdfcheck", ":app")
+include(":core", ":pdfcheck", ":app", ":desktop")

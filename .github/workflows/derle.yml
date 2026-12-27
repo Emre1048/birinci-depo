@@ -53,6 +53,13 @@ jobs:
           set -o pipefail
           gradle --no-daemon --stacktrace :app:assembleRelease 2>&1 | tee build.log
           cp app/build/outputs/apk/release/app-release.apk "BenimGazetem.apk"
+      - name: Masaüstü derleme denetimi (Linux)
+        id: desk
+        if: always()
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          gradle --no-daemon :desktop:compileKotlin 2>&1 | tee desk.log
       - name: Kaynak testi ve örnek PDF
         id: check
         if: always()
@@ -69,8 +76,9 @@ jobs:
           mkdir -p /tmp/logs
           [ -f build.log ] && tail -c 250000 build.log > /tmp/logs/build.log
           [ -f check.log ] && tail -c 250000 check.log > /tmp/logs/check.log
+          [ -f desk.log ] && tail -c 100000 desk.log > /tmp/logs/desk.log
           cp ci-out/kaynak-raporu.md ci-out/yazarlar.tsv /tmp/logs/ 2>/dev/null || true
-          echo "run=${GITHUB_RUN_NUMBER} apk=${{ steps.apk.outcome }} check=${{ steps.check.outcome }} sha=${GITHUB_SHA}" > /tmp/logs/status.txt
+          echo "run=${GITHUB_RUN_NUMBER} apk=${{ steps.apk.outcome }} desk=${{ steps.desk.outcome }} check=${{ steps.check.outcome }} sha=${GITHUB_SHA}" > /tmp/logs/status.txt
           cd /tmp/logs && git init -q && git checkout -q -b ci-logs && git add -A && git -c user.name=ci -c user.email=ci@local commit -qm "run ${GITHUB_RUN_NUMBER}"
           git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" ci-logs
       - name: Sürüm yayınla
@@ -87,3 +95,53 @@ jobs:
           files="BenimGazetem.apk"
           for f in ci-out/*.pdf ci-out/kaynak-raporu.md; do [ -f "$f" ] && files="$files $f"; done
           gh release create "v${GITHUB_RUN_NUMBER}" $files --title "Benim Gazetem 1.${GITHUB_RUN_NUMBER}" --notes-file notes.md
+
+  desktop:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            task: packageDmg
+            dir: dmg
+          - os: windows-latest
+            task: packageMsi
+            dir: msi
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Paketle
+        id: pkg
+        run: |
+          set -o pipefail
+          gradle --no-daemon :desktop:${{ matrix.task }} -x :app:preBuild 2>&1 | tee pkg.log
+      - name: Sürüme ekle
+        if: steps.pkg.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          f=$(ls desktop/build/compose/binaries/main/${{ matrix.dir }}/* | head -1)
+          if [ "${{ matrix.dir }}" = "dmg" ]; then n="BenimGazetem-Mac.dmg"; else n="BenimGazetem-Windows.msi"; fi
+          cp "$f" "$n"
+          gh release upload "v${GITHUB_RUN_NUMBER}" "$n" --clobber
+      - name: Kayıt
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/dl && tail -c 200000 pkg.log > /tmp/dl/${{ matrix.dir }}.log 2>/dev/null || true
+          echo "run=${GITHUB_RUN_NUMBER} ${{ matrix.dir }}=${{ steps.pkg.outcome }}" > /tmp/dl/status-${{ matrix.dir }}.txt
+          cd /tmp/dl && git init -q && git checkout -q -b ci-logs-${{ matrix.dir }} && git add -A && git -c user.name=ci -c user.email=ci@local commit -qm "run ${GITHUB_RUN_NUMBER}"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" ci-logs-${{ matrix.dir }}
