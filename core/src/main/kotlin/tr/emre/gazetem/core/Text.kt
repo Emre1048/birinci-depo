@@ -16,6 +16,12 @@ object Text {
 
     fun lowerTr(s: String) = s.lowercase(TR)
 
+    /** Türkçe harfleri ASCII karşılığına indirger (slug karşılaştırması için). */
+    fun asciiFold(s: String): String = lowerTr(s).map { when (it) { 'ç' -> 'c'; 'ğ' -> 'g'; 'ı' -> 'i'; 'ö' -> 'o'; 'ş' -> 's'; 'ü' -> 'u'; 'â' -> 'a'; 'î' -> 'i'; 'û' -> 'u'; else -> it } }.joinToString("")
+
+    /** Düzenli ifade için kaçış (\\Q…\\E kullanmadan). */
+    fun rxEscape(s: String) = s.replace(Regex("[.\\\\+*?\\[\\]^$(){}|]")) { "\\" + it.value }
+
     fun titleKey(t: String): String =
         lowerTr(t).replace(Regex("[^\\p{L}\\p{Nd} ]"), " ").replace(Regex(" +"), " ").trim()
 

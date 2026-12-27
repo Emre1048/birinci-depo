@@ -69,7 +69,7 @@ jobs:
           mkdir -p /tmp/logs
           [ -f build.log ] && tail -c 250000 build.log > /tmp/logs/build.log
           [ -f check.log ] && tail -c 250000 check.log > /tmp/logs/check.log
-          cp ci-out/kaynak-raporu.md /tmp/logs/ 2>/dev/null || true
+          cp ci-out/kaynak-raporu.md ci-out/yazarlar.tsv /tmp/logs/ 2>/dev/null || true
           echo "run=${GITHUB_RUN_NUMBER} apk=${{ steps.apk.outcome }} check=${{ steps.check.outcome }} sha=${GITHUB_SHA}" > /tmp/logs/status.txt
           cd /tmp/logs && git init -q && git checkout -q -b ci-logs && git add -A && git -c user.name=ci -c user.email=ci@local commit -qm "run ${GITHUB_RUN_NUMBER}"
           git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" ci-logs

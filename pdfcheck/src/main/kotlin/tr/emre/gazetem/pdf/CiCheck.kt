@@ -85,6 +85,31 @@ fun main(args: Array<String>) {
         md.append("- Konuyla ilgili siteler: ${Discovery.topicSites("Stoacılık")}\n")
         md.append("- Konu araması 'savunma': ${Discovery.search("savunma").map { it.name }}\n")
     } catch (e: Throwable) { md.append("\nKeşif testi HATA: $e\n") }
+    // ---- Köşe yazarı dizini ----
+    try {
+        md.append("\n\n## Köşe yazarı dizini\n\n")
+        val scans = Columnists.scanAll()
+        val all = scans.flatMap { it.columnists }
+        md.append("Toplam yazar: **${all.size}** · gazete: ${scans.count { it.columnists.isNotEmpty() }} / ${scans.size}\n\n")
+        scans.forEach { r -> md.append("- ${if (r.columnists.isNotEmpty()) "✅" else "❌"} ${r.paper.name}: ${r.columnists.size} yazar" + (r.error?.let { " — $it" } ?: "") + " · örnek: " + r.columnists.take(6).joinToString { it.name } + "\n") }
+        File(out, "yazarlar.tsv").writeText(all.joinToString("\n") { "${it.paper}\t${it.name}\t${it.page}" })
+        md.append("\n### Favori çözümleme denemesi\n\n")
+        val tries = scans.filter { it.columnists.isNotEmpty() }.take(8).map { it.columnists.first() }
+        for (c in tries) {
+            val (src, pr) = runCatching { Columnists.resolve(c) }.getOrElse { null to null } ?: (null to null)
+            md.append("- ${c.name} (${c.paper}) → desen `${src?.linkPattern}` · ${pr?.summary()} · ${pr?.samples?.firstOrNull()}\n")
+        }
+    } catch (e: Throwable) { md.append("\nYazar dizini HATA: $e\n") }
+    // ---- Haftanın konusu: 7 günlük bölme ----
+    try {
+        md.append("\n\n## Haftanın konusu: Hunlar (7 gün)\n\n")
+        val td = Extras.THEME_ROTATION.first()
+        val course = Weekly.build(td.name, td.titles)
+        if (course == null) md.append("Alınamadı\n") else {
+            md.append("Toplam: ${course.parts.sumOf { it.words }} kelime, kaynak: ${course.parts.flatMap { it.sources }.distinct().joinToString { it.first }}\n\n")
+            course.parts.forEach { p -> md.append("- Gün ${p.day}: ${p.title} — ${p.words} kelime\n") }
+        }
+    } catch (e: Throwable) { md.append("\nHaftalık konu HATA: $e\n") }
     File(out, "kaynak-raporu.md").writeText(md.toString())
     println(md)
 }
