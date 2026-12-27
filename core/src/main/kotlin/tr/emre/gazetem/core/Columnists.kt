@@ -90,7 +90,8 @@ object Columnists {
             if (name == null || GROUP_WORDS.any { Text.lowerTr(name).contains(it) }) continue
             val prev = map[key]
             // slug'dan üretilen ad yerine sayfadaki gerçek (Türkçe harfli) adı tercih et
-            if (prev == null || (prev.name == titleCase(slug) && name != prev.name)) map[key] = Columnist(name, p.name, page)
+            val nice = if (name == name.uppercase(Text.TR)) name.split(' ').joinToString(" ") { w -> Text.lowerTr(w).replaceFirstChar { it.titlecase(Text.TR) } } else name
+            if (prev == null || (prev.name == titleCase(slug) && nice != prev.name)) map[key] = Columnist(nice, p.name, page)
         }
         return map.values.toList()
     }

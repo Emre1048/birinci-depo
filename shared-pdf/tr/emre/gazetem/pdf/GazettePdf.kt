@@ -270,10 +270,15 @@ class GazettePdf(private val fontLoader: (String) -> InputStream) {
             repeat(5) { L.space(20f); L.cur() += Op.Line(ML, L.y, W - MR, L.y, 0.3f) }
         }
         ed.theme?.let { t ->
-            title(L, "Haftanın konusu: ${t.name}", "s-tema")
-            L.text("Hafta başlangıcı: ${t.weekStart}. Bu haftanın okuma sırası: ${t.related.joinToString(" → ")}", F_SERIF_I, 9f, 12f, after = 6f)
+            title(L, "Haftanın konusu: ${t.name}" + if (t.day > 0) " · Gün ${t.day}/7" else "", "s-tema")
+            if (t.plan.isNotEmpty()) {
+                L.text("Haftanın planı (${t.weekStart} haftası)", F_SANS_B, 10f, 13f)
+                t.plan.forEachIndexed { i, p -> L.text((if (i + 1 == t.day) "▶ " else "   ") + "${i + 1}. $p", if (i + 1 == t.day) F_SANS_B else F_SERIF, 9f, 12.5f) }
+                L.space(6f)
+            } else L.text("Hafta başlangıcı: ${t.weekStart}. Okuma sırası: ${t.related.joinToString(" → ")}", F_SERIF_I, 9f, 12f, after = 6f)
             val a = t.article
-            if (a != null) item(L, a, idx++) else L.text("Bugünün maddesi alınamadı.", F_SERIF_I, 10f)
+            if (a != null) item(L, a, idx++) else L.text("Bugünün bölümü alınamadı.", F_SERIF_I, 10f)
+            if (t.sources.size > 1) { L.text("Bugünün kaynakları", F_SANS_B, 9f, 12f); t.sources.forEach { (n, u) -> L.text("$n › tr.wikipedia.org", F_SANS, 8f, 11f, uri = u) } }
         }
         if (ed.exercises.isNotEmpty()) {
             title(L, "Zihin egzersizleri", "s-egzersiz")

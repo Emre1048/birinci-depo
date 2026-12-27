@@ -274,7 +274,9 @@ private fun SourcesScreen() {
     val ptext by Progress.text.collectAsState()
     var testResult by remember { mutableStateOf<List<FetchReport>?>(null) }
     var discover by remember { mutableStateOf(false) }
+    var writers by remember { mutableStateOf(false) }
     if (discover) DiscoverDialog(sources, onClose = { discover = false; reload++ })
+    if (writers) ColumnistsDialog(onClose = { writers = false; reload++ })
 
     fun test(list: List<Source>) = scope.launch {
         testResult = withContext(Dispatchers.IO) { Generator.testSources(ctx, list) }; reload++
@@ -295,7 +297,10 @@ private fun SourcesScreen() {
                         Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(4.dp)); Text("Bunları test et")
                     }
                 }
-                Button(onClick = { discover = true }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Search, null); Spacer(Modifier.width(6.dp)); Text("Kaynak bul (konu ya da site)") }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(onClick = { discover = true }, modifier = Modifier.weight(1f)) { Icon(Icons.Default.Search, null); Spacer(Modifier.width(4.dp)); Text("Kaynak bul") }
+                    Button(onClick = { writers = true }, modifier = Modifier.weight(1f)) { Icon(Icons.Default.Star, null); Spacer(Modifier.width(4.dp)); Text("Köşe yazarları") }
+                }
                 if (running) Text(ptext, fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
             }
             items(sources.filter { it.kind == filter }, key = { it.id }) { s ->
@@ -441,7 +446,8 @@ private fun SettingsScreen() {
         SectionTitle("Haftanın konusu ($week haftası)")
         Text("Boş bırakırsan sıradaki konu kullanılır: ${auto.name}", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
         OutlinedTextField(themeName, { themeName = it; saved = false }, label = { Text("Konu") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(themeTitles, { themeTitles = it; saved = false }, label = { Text("Vikipedi maddeleri (| ile, günde biri)") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(themeTitles, { themeTitles = it; saved = false }, label = { Text("Vikipedi maddeleri (| ile; boşsa konu adı ve ilgili maddeler)") }, modifier = Modifier.fillMaxWidth())
+        WeeklyPlan(week, themeName, themeTitles)
 
         SectionTitle("Google Drive")
         SwitchRow("Her baskıyı Drive'a yükle", drive) { drive = it; saved = false }
@@ -598,6 +604,145 @@ private fun DiscoverDialog(existing: List<Source>, onClose: () -> Unit) {
                     }
                 }, enabled = selected.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text("Seçilenleri kaynaklara ekle (${selected.size})") }
                 Text("Yapay zekâ kullanılmaz: konu, yerleşik kaynak kataloğunda ve Vikipedi'de aranır; siteler robots.txt'ye uyularak taranır.", fontSize = 11.sp, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(top = 6.dp))
+            }
+        }
+    }
+}
+
+
+// ---------------- Haftalık plan ----------------
+@Composable
+private fun WeeklyPlan(week: String, nameField: String, titlesField: String) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val repo = remember { Repo.get(ctx) }
+    val today = remember { LocalDate.now(T.ZONE) }
+    var course by remember { mutableStateOf<Weekly.Course?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf("") }
+    fun def(): Extras.ThemeDef = Extras.themeFor(today, if (nameField.isBlank()) null else nameField.trim() to titlesField.split('|').map { it.trim() }.filter { it.isNotEmpty() })
+    fun key() = Pipeline().courseKey(def(), today)
+    LaunchedEffect(nameField, titlesField) { course = withContext(Dispatchers.IO) { repo.courses.get(key())?.let { Weekly.deserialize(it) } } }
+    Card(Modifier.fillMaxWidth().padding(top = 8.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+        Column(Modifier.padding(12.dp)) {
+            val c = course
+            Text(if (c != null) "${c.theme} · ${c.parts.sumOf { it.words }} kelime · ${c.parts.flatMap { it.sources }.distinct().size} madde" else "${def().name} · bu hafta henüz derlenmedi",
+                fontWeight = FontWeight.Medium)
+            c?.parts?.forEach { p ->
+                val now = p.day == today.dayOfWeek.value
+                Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(shape = RoundedCornerShape(50), color = if (now) Color(0xFF1F1F1F) else Color.Transparent, border = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0xFF878787))) {
+                        Text("${p.day}", fontSize = 12.sp, color = if (now) Color.White else Color.Unspecified, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(p.title + " · ${p.words}" + if (now) " · bugün" else "", fontSize = 13.sp, fontWeight = if (now) FontWeight.Medium else FontWeight.Normal)
+                }
+            }
+            if (msg.isNotEmpty()) Text(msg, fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
+            OutlinedButton(onClick = {
+                busy = true; msg = "Vikipedi'den derleniyor…"
+                scope.launch {
+                    val built = withContext(Dispatchers.IO) {
+                        repo.dropCourse(key())
+                        runCatching { Weekly.build(def().name, def().titles) }.getOrNull()?.also { repo.courses.put(key(), Weekly.serialize(it)) }
+                    }
+                    course = built; busy = false; msg = if (built == null) "Derlenemedi: Vikipedi'de bu konu bulunamadı." else "Hazır. Sabah baskısında her gün bir bölüm çıkacak."
+                }
+            }, enabled = !busy, modifier = Modifier.padding(top = 6.dp)) { Text(if (busy) "Derleniyor…" else if (course == null) "Şimdi derle" else "Yeniden derle") }
+        }
+    }
+}
+
+// ---------------- Köşe yazarları ----------------
+@Composable
+private fun ColumnistsDialog(onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val repo = remember { Repo.get(ctx) }
+    val list = remember { mutableStateListOf<Columnists.Columnist>() }
+    val favs = remember { mutableStateMapOf<String, String>() } // urlKey -> durum
+    var query by remember { mutableStateOf("") }
+    var paper by remember { mutableStateOf<String?>("★") }
+    var busy by remember { mutableStateOf("") }
+    val extraFavs = remember { mutableStateListOf<Source>() }
+
+    fun loadFavs() {
+        val src = repo.sources().filter { it.kind == Kind.KOSE }
+        favs.clear(); src.forEach { favs[T.urlKey(it.url)] = "" }
+        extraFavs.clear(); extraFavs += src.filter { s -> list.none { T.urlKey(it.page) == T.urlKey(s.url) } }
+    }
+    fun refresh() = scope.launch {
+        busy = "Gazetelerin yazar sayfaları taranıyor…"
+        val res = withContext(Dispatchers.IO) { Columnists.scanAll { r -> busy = "Tarandı: ${r.paper.name} (${r.columnists.size})" } }
+        val all = res.flatMap { it.columnists }
+        withContext(Dispatchers.IO) { repo.saveColumnists(all) }
+        list.clear(); list += withContext(Dispatchers.IO) { repo.columnists() }
+        withContext(Dispatchers.IO) { loadFavs() }
+        busy = if (all.isEmpty()) "Liste alınamadı; internet bağlantısını kontrol et." else ""
+    }
+    LaunchedEffect(Unit) {
+        val cached = withContext(Dispatchers.IO) { repo.columnists() }
+        list += cached
+        withContext(Dispatchers.IO) { loadFavs() }
+        if (cached.isEmpty()) refresh()
+    }
+    fun toggle(c: Columnists.Columnist) {
+        val k = T.urlKey(c.page)
+        if (k in favs) { scope.launch { withContext(Dispatchers.IO) { repo.deleteSourceByUrl(c.page) }; favs.remove(k) }; return }
+        favs[k] = "deneniyor…"
+        scope.launch {
+            val (src, probe) = withContext(Dispatchers.IO) { runCatching { Columnists.resolve(c) }.getOrNull() } ?: (null to null)
+            if (src != null) { withContext(Dispatchers.IO) { repo.upsert(src) }; favs[k] = probe?.let { if (it.ok) "son yazı: " + (it.samples.firstOrNull() ?: "") + " · " + it.summary() else "eklendi ama: " + it.summary() } ?: "eklendi" }
+            else favs[k] = "eklenemedi"
+        }
+    }
+    val papers = remember(list.size) { list.map { it.paper }.distinct() }
+    val shown = list.filter { c ->
+        (paper == null || (paper == "★" && T.urlKey(c.page) in favs) || c.paper == paper) &&
+            (query.isBlank() || T.asciiFold(c.name + " " + c.paper).contains(T.asciiFold(query.trim())))
+    }
+
+    androidx.compose.ui.window.Dialog(onDismissRequest = onClose, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize().padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Köşe yazarları", fontFamily = FontFamily.Serif, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                        Text("${list.size} yazar · ${papers.size} gazete · ${favs.size} favori", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
+                    }
+                    IconButton(onClose) { Icon(Icons.Default.Close, "Kapat") }
+                }
+                OutlinedTextField(query, { query = it }, singleLine = true, label = { Text("Yazar ya da gazete ara") }, modifier = Modifier.fillMaxWidth())
+                Row(Modifier.horizontalScrollCompat().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(paper == "★", { paper = "★" }, { Text("★ Favoriler (${favs.size})") })
+                    FilterChip(paper == null, { paper = null }, { Text("Tümü") })
+                    papers.forEach { pp -> FilterChip(paper == pp, { paper = pp }, { Text(pp) }) }
+                }
+                if (busy.isNotEmpty()) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text(busy, fontSize = 12.sp) }
+                LazyColumn(Modifier.weight(1f)) {
+                    if (paper == "★") items(extraFavs, key = { "x-" + it.id }) { s ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) { Text(s.author.ifBlank { s.name }, fontWeight = FontWeight.Medium); Text(s.name.substringAfter(" · ") + " · kaynaklarda elle tanımlı", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary) }
+                            IconButton({ scope.launch { withContext(Dispatchers.IO) { repo.delete(s.id) }; extraFavs.remove(s); favs.remove(T.urlKey(s.url)) } }) { Icon(Icons.Default.Star, "Favoriden çıkar", tint = Color(0xFFBA7517)) }
+                        }
+                        HorizontalDivider()
+                    }
+                    items(shown, key = { it.page }) { c ->
+                        val k = T.urlKey(c.page)
+                        val fav = k in favs
+                        Row(Modifier.fillMaxWidth().clickable { toggle(c) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(c.name, fontWeight = FontWeight.Medium)
+                                Text(c.paper + (favs[k]?.takeIf { it.isNotEmpty() }?.let { " · $it" } ?: ""), fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                            IconButton({ toggle(c) }) { Icon(Icons.Default.Star, if (fav) "Favoriden çıkar" else "Favoriye ekle", tint = if (fav) Color(0xFFBA7517) else Color(0xFFB3B3B3)) }
+                        }
+                        HorizontalDivider()
+                    }
+                    if (shown.isEmpty() && busy.isEmpty() && !(paper == "★" && extraFavs.isNotEmpty())) item { Text(if (paper == "★") "Henüz favori yok. Tümü sekmesinden yıldızla." else "Sonuç yok.", color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(16.dp)) }
+                }
+                OutlinedButton(onClick = { refresh() }, enabled = busy.isEmpty(), modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(6.dp)); Text("Listeyi yenile") }
+                Text("Yalnızca ★ olan yazarlar baskıda çekilir. Yıldıza basınca yazarın son yazısı hemen denenir.", fontSize = 11.sp, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(top = 6.dp))
             }
         }
     }

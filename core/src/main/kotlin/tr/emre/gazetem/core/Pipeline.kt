@@ -22,6 +22,12 @@ interface History {
     fun recentTitles(): List<String>
 }
 
+/** Haftalık konu metninin önbelleği (hafta boyunca aynı plan). */
+interface CourseStore {
+    fun get(key: String): String?
+    fun put(key: String, value: String)
+}
+
 object EmptyHistory : History {
     override fun seen(urlKey: String, titleKey: String) = false
     override fun recentTitles() = emptyList<String>()
@@ -32,6 +38,7 @@ class Pipeline(
     private val history: History = EmptyHistory,
     private val log: (String) -> Unit = {},
     private val progress: (String) -> Unit = {},
+    private val courses: CourseStore? = null,
 ) {
     val fetcher = Fetcher(newsWords = settings.newsWords, log = log)
 
@@ -143,11 +150,7 @@ class Pipeline(
         if (type == EditionType.SABAH) {
             progress("Ek bölümler hazırlanıyor")
             val td = Extras.themeFor(date, settings.themeOverride)
-            val title = Extras.themeTitleForDay(td, date)
-            val r = fetcher.fetch(DefaultSources.WIKI_ARTICLES.copy(id = "wiki-tema", name = "Vikipedi · Haftanın konusu"), wikiTitles = listOf(title))
-            reports += r.report
-            if (r.items.isEmpty()) gaps += "Haftanın konusu için “$title” maddesi alınamadı."
-            theme = ThemeOfWeek(td.name, Extras.weekStart(date).toString(), r.items.firstOrNull(), td.titles)
+            theme = weeklyTheme(td, date, gaps, reports)
             place = Extras.placeFor(date)
             coach = Extras.coachFor(date)
             exercises = Extras.exercises(date)
@@ -155,6 +158,32 @@ class Pipeline(
 
         return Edition(type, date.toString(), nowMs, news, columns, articles, gundem, events, place, place?.let { Extras.mapUrl(it) } ?: "",
             coach, theme, exercises, gaps, reports)
+    }
+
+    fun courseKey(td: Extras.ThemeDef, date: LocalDate) = "course:" + Extras.weekStart(date) + "|" + td.name + "|" + td.titles.joinToString("|")
+
+    /** Haftanın konusu: 7 güne bölünmüş uzun okuma; olmazsa günün tek maddesi. */
+    fun weeklyTheme(td: Extras.ThemeDef, date: LocalDate, gaps: MutableList<String>, reports: MutableList<FetchReport>): ThemeOfWeek {
+        val key = courseKey(td, date)
+        val t0 = System.currentTimeMillis()
+        progress("Haftanın konusu: ${td.name}")
+        val course = courses?.get(key)?.let { Weekly.deserialize(it) }
+            ?: runCatching { Weekly.build(td.name, td.titles) }.getOrNull()?.also { c -> courses?.put(key, Weekly.serialize(c)) }
+        if (course != null && course.parts.isNotEmpty()) {
+            val day = date.dayOfWeek.value
+            val part = course.parts.getOrElse(day - 1) { course.parts.last() }
+            reports += FetchReport("wiki-tema", "Vikipedi · Haftanın konusu", "https://tr.wikipedia.org/wiki/", true, 200, course.parts.size, course.parts.size, ms = System.currentTimeMillis() - t0)
+            val item = Item("wiki-tema", "Vikipedi", Kind.MAKALE, td.name, "Gün $day/7 · ${part.title}", part.sources.firstOrNull()?.second ?: "https://tr.wikipedia.org/wiki/",
+                author = "Vikipedi katkıcıları", paragraphs = part.paragraphs, license = "CC BY-SA 4.0", fullText = true)
+            return ThemeOfWeek(td.name, Extras.weekStart(date).toString(), item, course.parts.flatMap { it.sources.map { s -> s.first } }.distinct(),
+                day, course.parts.map { "${it.title} (${it.words} kelime)" }, part.sources)
+        }
+        // yedek: günün tek maddesi
+        val title = Extras.themeTitleForDay(td, date)
+        val r = fetcher.fetch(DefaultSources.WIKI_ARTICLES.copy(id = "wiki-tema", name = "Vikipedi · Haftanın konusu"), wikiTitles = listOf(title))
+        reports += r.report
+        if (r.items.isEmpty()) gaps += "Haftanın konusu için “$title” maddesi alınamadı."
+        return ThemeOfWeek(td.name, Extras.weekStart(date).toString(), r.items.firstOrNull(), td.titles)
     }
 
     /** Kategori paylarıyla, benzer başlıkları eleyerek haber seç. */

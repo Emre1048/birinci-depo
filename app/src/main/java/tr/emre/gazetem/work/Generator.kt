@@ -71,7 +71,7 @@ object Generator {
             val today = LocalDate.now(Text.ZONE)
             val week = Extras.weekStart(today).toString()
             val settings = repo.settings(week)
-            val ed = Pipeline(settings, repo.history(), progress = ::step).build(type, repo.sources())
+            val ed = Pipeline(settings, repo.history(), progress = ::step, courses = repo.courses).build(type, repo.sources())
 
             step("PDF dizgisi")
             val pdf = GazettePdf { name -> ctx.assets.open(name) }

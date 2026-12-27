@@ -85,7 +85,8 @@ data class Place(val name: String, val area: String, val about: String)
 
 data class Coach(val title: String, val text: String, val question: String)
 
-data class ThemeOfWeek(val name: String, val weekStart: String, val article: Item?, val related: List<String>)
+data class ThemeOfWeek(val name: String, val weekStart: String, val article: Item?, val related: List<String>,
+                       val day: Int = 0, val plan: List<String> = emptyList(), val sources: List<Pair<String, String>> = emptyList())
 
 data class Edition(
     val type: EditionType,

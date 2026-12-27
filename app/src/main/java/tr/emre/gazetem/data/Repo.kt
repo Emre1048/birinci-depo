@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import tr.emre.gazetem.core.*
 
-class Db(ctx: Context) : SQLiteOpenHelper(ctx, "gazetem.db", null, 1) {
+class Db(ctx: Context) : SQLiteOpenHelper(ctx, "gazetem.db", null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE sources(id TEXT PRIMARY KEY, name TEXT, kind TEXT, category TEXT, type TEXT, url TEXT, author TEXT, link_pattern TEXT, full_text INTEGER, license TEXT, enabled INTEGER, extra TEXT, sort INTEGER)")
         db.execSQL("CREATE TABLE seen(url_key TEXT, title_key TEXT, title TEXT, edition INTEGER, at INTEGER)")
@@ -18,8 +18,14 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "gazetem.db", null, 1) {
         db.execSQL("CREATE INDEX runs_src ON runs(source_id, at)")
         db.execSQL("CREATE TABLE settings(k TEXT PRIMARY KEY, v TEXT)")
         db.execSQL("CREATE TABLE themes(week TEXT PRIMARY KEY, name TEXT, titles TEXT)")
+        onUpgrade(db, 1, 2)
     }
-    override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {}
+    override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {
+        if (o < 2) {
+            db.execSQL("CREATE TABLE IF NOT EXISTS columnists(page TEXT PRIMARY KEY, name TEXT, paper TEXT, at INTEGER)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS courses(k TEXT PRIMARY KEY, v TEXT, at INTEGER)")
+        }
+    }
 }
 
 data class EditionRow(val id: Long, val date: String, val type: EditionType, val created: Long, val news: Int, val columns: Int, val articles: Int,
@@ -167,6 +173,32 @@ class Repo private constructor(ctx: Context) {
         while (c.moveToNext()) l += EditionRow(c.getLong(0), c.getString(1), runCatching { EditionType.valueOf(c.getString(2)) }.getOrDefault(EditionType.SABAH), c.getLong(3),
             c.getInt(4), c.getInt(5), c.getInt(6), c.getInt(7), (c.getString(8) ?: "").split('|').filter { it.isNotBlank() }, (c.getString(9) ?: "").split('\n').filter { it.isNotBlank() }, c.getString(10) ?: "")
         l
+    }
+
+    // ---------- haftalık konu önbelleği ----------
+    val courses = object : CourseStore {
+        override fun get(key: String): String? = db.rawQuery("SELECT v FROM courses WHERE k=?", arrayOf(key)).use { if (it.moveToFirst()) it.getString(0) else null }
+        override fun put(key: String, value: String) {
+            db.insertWithOnConflict("courses", null, ContentValues().apply { put("k", key); put("v", value); put("at", System.currentTimeMillis()) }, SQLiteDatabase.CONFLICT_REPLACE)
+            db.delete("courses", "at<?", arrayOf((System.currentTimeMillis() - 60L * 86400_000).toString()))
+        }
+    }
+    fun dropCourse(key: String) { db.delete("courses", "k=?", arrayOf(key)) }
+
+    // ---------- köşe yazarı dizini ----------
+    fun saveColumnists(list: List<Columnists.Columnist>) {
+        db.beginTransaction()
+        try {
+            val now = System.currentTimeMillis()
+            for (c in list) db.insertWithOnConflict("columnists", null, ContentValues().apply { put("page", c.page); put("name", c.name); put("paper", c.paper); put("at", now) }, SQLiteDatabase.CONFLICT_REPLACE)
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+    fun columnists(): List<Columnists.Columnist> = db.rawQuery("SELECT name,paper,page FROM columnists ORDER BY paper, name", null).use { c ->
+        val l = ArrayList<Columnists.Columnist>(); while (c.moveToNext()) l += Columnists.Columnist(c.getString(0), c.getString(1), c.getString(2)); l
+    }
+    fun deleteSourceByUrl(url: String) {
+        sources().filter { Text.urlKey(it.url) == Text.urlKey(url) && it.kind == Kind.KOSE }.forEach { delete(it.id) }
     }
 
     fun deleteEdition(id: Long) { db.delete("editions", "id=?", arrayOf(id.toString())) }
