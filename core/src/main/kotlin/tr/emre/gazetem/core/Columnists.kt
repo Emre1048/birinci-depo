@@ -42,7 +42,9 @@ object Columnists {
 
     private val AUTHOR_PATH = Regex("(?:^|/)(?:yazarlar|yazar|htyazarlar|kose-yazarlari|author)/([a-z0-9][a-z0-9-]{2,60})/?$")
     private val KORKUSUZ_PATH = Regex("^/([a-z0-9-]{4,60})-a\\d+/?$")
-    private val NAME = Regex("^[\\p{Lu}][\\p{L}.'’-]+(?: [\\p{L}.'’-]+){1,3}$")
+    private val NAME = Regex("^[\\p{Lu}][\\p{L}.'’-]+(?: [\\p{Lu}][\\p{L}.'’-]*){1,3}$")
+    private val ARTICLE_UNDER_AUTHOR = Regex("^(.*?/(?:yazarlar|yazar))/([a-z0-9][a-z0-9-]{2,60})/(?:\\d{4}/|[a-z0-9-]{8,})")
+    private val GROUP_WORDS = listOf("yazar", "yazan", "yazilar", "yazılar", "gazete", "spor", "konuk", "yaşam", "yasam", "internet", "tümü", "arşiv", "arsiv", "köşe", "kose")
     private val NOT_NAMES = setOf("tüm yazarlar", "tümü", "yazarlar", "köşe yazarları", "daha fazla", "devamı", "tüm yazıları", "diğer yazıları")
 
     private fun titleCase(slug: String) = slug.split('-').filter { it.isNotBlank() && !it.all(Char::isDigit) }
@@ -79,14 +81,16 @@ object Columnists {
             val href = a.absUrl("href").substringBefore('#').substringBefore('?')
             if (!href.startsWith("http") || Text.host(href) != host) continue
             val path = runCatching { URI(href).path }.getOrNull() ?: continue
-            val slug = AUTHOR_PATH.find(path)?.groupValues?.get(1) ?: KORKUSUZ_PATH.find(path)?.groupValues?.get(1) ?: continue
+            var page = href
+            val slug = AUTHOR_PATH.find(path)?.groupValues?.get(1) ?: KORKUSUZ_PATH.find(path)?.groupValues?.get(1)
+                ?: ARTICLE_UNDER_AUTHOR.find(path)?.let { m -> page = URI(href).let { "${it.scheme}://${it.host}" } + m.groupValues[1] + "/" + m.groupValues[2]; m.groupValues[2] } ?: continue
             if (slug in setOf("tum-yazarlar", "yazarlar", "arsiv", "page", "sayfa")) continue
-            val key = Text.urlKey(href)
+            val key = Text.urlKey(page)
             val name = nameFrom(a, slug) ?: map[key]?.name ?: if (slug.count { it == '-' } in 1..3 && !slug.any(Char::isDigit)) titleCase(slug) else null
-            if (name == null) continue
+            if (name == null || GROUP_WORDS.any { Text.lowerTr(name).contains(it) }) continue
             val prev = map[key]
             // slug'dan üretilen ad yerine sayfadaki gerçek (Türkçe harfli) adı tercih et
-            if (prev == null || (prev.name == titleCase(slug) && name != prev.name)) map[key] = Columnist(name, p.name, href)
+            if (prev == null || (prev.name == titleCase(slug) && name != prev.name)) map[key] = Columnist(name, p.name, page)
         }
         return map.values.toList()
     }

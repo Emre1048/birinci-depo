@@ -152,6 +152,7 @@ object Html {
         for (el in root.select("p, h2, h3, ul > li")) {
             val t = Text.clean(el.text())
             if (el.tagName() == "h2" || el.tagName() == "h3") {
+                if (Text.lowerTr(t) == "içindekiler" || el.parents().any { it.hasClass("toc") || it.id() == "toc" }) continue
                 if (Text.lowerTr(t) in stop) { if (el.tagName() == "h2") break else continue }
                 ps += "## $t"
             } else if (el.tagName() == "li") {

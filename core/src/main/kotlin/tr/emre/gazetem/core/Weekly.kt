@@ -58,8 +58,8 @@ object Weekly {
 
     /** Metni sözcük sayısına göre 7 parçaya böler; mümkünse madde/bölüm başında keser. */
     fun split(blocks: List<String>, sources: List<Pair<String, String>>, days: Int = 7): List<Part> {
-        val total = blocks.sumOf { if (it.startsWith("#")) 0 else Text.wordCount(it) }
-        val target = maxOf(1, total / days)
+        var remaining = blocks.sumOf { if (it.startsWith("#")) 0 else Text.wordCount(it) }
+        var target = maxOf(1, remaining / days)
         val parts = ArrayList<MutableList<String>>(); var cur = ArrayList<String>(); var count = 0
         var currentArticle = ""
         val partArticles = ArrayList<MutableSet<String>>(); var curArticles = LinkedHashSet<String>()
@@ -71,6 +71,7 @@ object Weekly {
             )
             if (shouldCut && remainingParts > 1) {
                 parts += cur; partArticles += curArticles
+                remaining -= count; target = maxOf(1, remaining / (days - parts.size))
                 cur = ArrayList(); curArticles = LinkedHashSet(); count = 0
                 // yeni gün bir madde ortasında başlıyorsa okuyucu nerede olduğunu bilsin
                 if (!b.startsWith("# ") && currentArticle.isNotEmpty()) cur += "# $currentArticle (devam)"
