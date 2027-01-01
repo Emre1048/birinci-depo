@@ -117,11 +117,14 @@ class Pipeline(
         val articles = ArrayList<Item>()
         val feedArticles = all.filter { it.kind == Kind.MAKALE && it.paragraphs.isNotEmpty() && fresh(it) && (it.published == null || it.published > nowMs - 10L * 86400_000) }
             .groupBy { it.sourceId }.flatMap { (_, v) -> v.sortedByDescending { it.published ?: 0 }.take(if (type == EditionType.SABAH) 3 else 2) }
-        articles += feedArticles
-        val wikiSrc = enabled.firstOrNull { it.type == SrcType.WIKI && it.kind == Kind.MAKALE }
+        fun newArticle(i: Item) = fresh(i) && articles.none {
+            it.urlKey == i.urlKey || it.titleKey == i.titleKey || it.paragraphs == i.paragraphs
+        }
+        for (item in feedArticles) if (newArticle(item)) articles += item
+        val wikiSrc = enabled.firstOrNull { it.id == DefaultSources.WIKI_ARTICLES.id && it.type == SrcType.WIKI && it.kind == Kind.MAKALE }
         val wikiTarget = if (type == EditionType.SABAH) maxOf(settings.articleTarget - articles.size, 14) else 3
         if (wikiSrc != null) {
-            val got = wikiArticles(wikiSrc, date, wikiTarget)
+            val got = wikiArticles(wikiSrc, date, wikiTarget, ::newArticle)
             articles += got.first; reports += got.second
         }
         // kullanıcının eklediği Vikipedi kaynakları: her gün listeden bir madde
@@ -131,7 +134,7 @@ class Pipeline(
                 .firstOrNull { !history.seen(Text.urlKey(ws.url + it.replace(' ', '_')), Text.titleKey(it)) } ?: continue
             val r = fetcher.fetch(ws, wikiTitles = listOf(pick))
             reports += r.report
-            r.items.firstOrNull()?.let { if (fresh(it) || type == EditionType.SABAH) articles += it.copy(category = ws.category) }
+            r.items.firstOrNull()?.let { if (newArticle(it)) articles += it.copy(category = ws.category) }
         }
         if (type == EditionType.SABAH && articles.size < settings.articleTarget) gaps += "Makale sayısı hedefin altında: ${articles.size}/${settings.articleTarget}."
 
@@ -220,15 +223,125 @@ class Pipeline(
         return out
     }
 
-    private fun wikiArticles(src: Source, date: LocalDate, target: Int): Pair<List<Item>, FetchReport> {
+    private val additionalTitles = mapOf(
+        "Ekonomi" to listOf(
+            "Döviz kuru", "Ödemeler dengesi", "Para politikası", "Gelir dağılımı",
+            "Dış ticaret", "İşsizlik", "Verimlilik", "Maliye politikası",
+            "Satın alma gücü paritesi", "Cari açık", "Deflasyon", "Stagflasyon",
+            "Kamu borcu", "Gini katsayısı", "Reel faiz", "Serbest ticaret",
+            "Durgunluk", "Vergi", "Tekel", "Ekonomik büyüme",
+            "Fırsat maliyeti", "Devalüasyon", "Oligopol", "Bütçe açığı",
+            "Tüketici fiyat endeksi", "Karşılaştırmalı üstünlükler", "Dışsallık", "Kayıt dışı ekonomi",
+            "İktisadi kriz", "Altın standardı", "Refah devleti", "İthalat",
+            "İhracat", "Para arzı", "Tüketici güven endeksi", "Asgari ücret",
+            "Korumacılık", "Bretton Woods sistemi", "Büyük Buhran", "Petrol krizi",
+            "Enflasyon hedeflemesi", "Monetarizm", "Keynesyen ekonomi", "Oyun teorisi",
+            "Gümrük vergisi", "Mikroekonomi", "Makroekonomi", "Kıtlık",
+            "Piyasa ekonomisi", "İş bölümü", "Sanayi Devrimi", "Ekonomik kalkınma",
+            "Phillips eğrisi", "Ticaret dengesi",
+        ),
+        "Yapay zekâ" to listOf(
+            "Doğal dil işleme", "Bilgisayarlı görü", "Pekiştirmeli öğrenme", "Uzman sistem",
+            "Üretken yapay zekâ", "Robotik", "Makine çevirisi", "Genetik algoritma",
+            "Konuşma tanıma", "Bilgi erişimi", "Otonom araba", "Bulanık mantık",
+            "ChatGPT", "Karar ağacı", "Alan Turing", "Örüntü tanıma",
+            "Veri madenciliği", "AlphaGo", "Yapay genel zekâ", "Optik karakter tanıma",
+            "Destek vektör makinesi", "Yüz tanıma sistemi", "Sohbet robotu", "Yapay zekâ etiği",
+            "Bayes ağı", "Denetimli öğrenme", "Deepfake", "Kümeleme analizi",
+            "Deep Blue", "Bilgi grafiği", "Denetimsiz öğrenme", "Bilgisayar satrancı",
+            "Yapay zekâ tarihi", "Duygu analizi", "Yapay zekâ felsefesi", "Öneri sistemi",
+            "Dil modeli", "Yapay zekâ kışı", "Görüntü işleme", "Yapay yaşam",
+            "A* arama algoritması", "Mantıksal programlama", "John McCarthy", "Veri bilimi",
+            "Simüle tavlama", "Çin odası", "Teknolojik tekillik", "Yapay bilinç",
+            "Bilgisayarlı dilbilim", "Sürü zekâsı", "Transformer (makine öğrenimi)", "Derin pekiştirmeli öğrenme",
+            "Otomatik akıl yürütme", "Marvin Minsky",
+        ),
+        "Yatırım" to listOf(
+            "Yatırım fonu", "Eurobond", "Borsa yatırım fonu", "Temettü",
+            "Risk", "Borsa", "Bireysel emeklilik sistemi", "Altın",
+            "Döviz", "Likidite", "Opsiyon", "Vadeli işlem sözleşmesi",
+            "Kredi derecelendirme kuruluşu", "Finansal okuryazarlık", "Portföy yönetimi", "Volatilite",
+            "Sermaye piyasası", "Halka arz", "Repo", "Menkul kıymet",
+            "Borsa endeksi", "Arbitraj", "Gayrimenkul yatırım ortaklığı", "Finansal kriz",
+        ),
+        "Felsefe" to listOf(
+            "Mantık", "Metafizik", "Ahlak felsefesi", "Determinizm",
+            "Özgür irade", "Descartes", "İdealizm", "Deneycilik",
+            "Rasyonalizm", "Kuşkuculuk", "Nihilizm", "Pragmatizm",
+            "Aydınlanma Çağı", "Bilgi felsefesi", "Estetik", "Hümanizm",
+            "Immanuel Kant", "Friedrich Nietzsche",
+        ),
+        "Stoacılık" to listOf(
+            "Kinik felsefe", "Stoa", "Kleanthes", "Khrysippos",
+            "Antik Yunan felsefesi", "Erdem", "Epikürcülük", "Helenistik felsefe",
+            "Diogenes", "Mutluluk", "Bilgelik", "Ataraksi",
+            "Roma felsefesi",
+        ),
+        "Psikoloji" to listOf(
+            "Bilişsel uyumsuzluk", "Motivasyon", "Sosyal psikoloji", "Stres",
+            "Empati", "Klasik koşullanma", "Edimsel koşullanma", "Kişilik",
+            "Algı", "Plasebo etkisi", "Doğrulama yanlılığı", "Grup düşüncesi",
+            "Öz saygı", "Bağlanma kuramı", "Beden dili", "Gelişim psikolojisi",
+            "Karar verme", "Dikkat",
+        ),
+        "Nörobilim" to listOf(
+            "Sinaps", "Nöron", "Serotonin", "Beyincik",
+            "Amigdala", "Beyin sapı", "Beyin korteksi", "Merkezî sinir sistemi",
+            "REM uykusu", "Melatonin", "Hipotalamus", "Nörotransmitter",
+            "Ayna nöron", "Glia", "Aksiyon potansiyeli", "Elektroensefalografi",
+            "Oksitosin", "Endorfin",
+        ),
+        "Hafıza ve öğrenme" to listOf(
+            "Uzun süreli bellek", "Kısa süreli bellek", "Anlamsal bellek", "Biliş",
+            "Anımsatıcı", "Üstbiliş", "Öğrenme kuramları", "Kavram haritası",
+            "Zihin haritası", "Hermann Ebbinghaus", "Eğitim psikolojisi", "Okuma",
+            "Eleştirel düşünme", "Problem çözme", "Unutma", "Bilişsel yük",
+            "Bloom taksonomisi",
+        ),
+        "Tarih" to listOf(
+            "Hunlar", "Uygur Kağanlığı", "Karahanlılar", "Gazneliler",
+            "Büyük Selçuklu İmparatorluğu", "Anadolu Selçuklu Devleti", "Kurtuluş Savaşı", "İpek Yolu",
+            "Orhun Yazıtları", "Tanzimat", "Türkiye Cumhuriyeti tarihi", "Rönesans",
+            "Fransız Devrimi", "Soğuk Savaş", "Mezopotamya", "Sümerler",
+            "Roma İmparatorluğu", "Moğol İmparatorluğu", "Malazgirt Meydan Muharebesi", "Eskişehir tarihi",
+        ),
+        "Kişisel gelişim" to listOf(
+            "İletişim", "Liderlik", "Yaratıcılık", "Girişimcilik",
+            "Özgüven", "Müzakere", "Duygudaşlık", "Planlama",
+            "Erteleme", "Meditasyon", "Farkındalık", "Diksiyon",
+            "Retorik", "İkna", "Kişilerarası iletişim", "Öz yeterlilik",
+            "Pareto ilkesi",
+        ),
+        "Sağlık ve uzun yaşam" to listOf(
+            "Mitokondri", "Yaşlanma", "Fiziksel aktivite", "Yürüyüş",
+            "Kas", "Metabolizma", "Beslenme", "Bağışıklık sistemi",
+            "D vitamini", "Protein", "Mikrobiyota", "Antioksidan",
+            "Otofaji", "Aerobik egzersiz", "Kalp", "Solunum sistemi",
+            "Kardiyovasküler sistem", "Hücre", "Genetik", "Biyolojik saat",
+        ),
+        "Havacılık" to listOf(
+            "Aerodinamik", "Türbülans", "Havacılık tarihi", "Aviyonik",
+            "Radar", "Kanat profili", "Helikopter", "İnsansız hava aracı",
+            "Turbofan", "Turboprop", "Uçuş simülatörü", "Hava trafik kontrolü",
+            "Altimetre", "Kara kutu", "Sabiha Gökçen", "Nuri Demirağ",
+            "Concorde", "Planör", "Ses duvarı", "Otopilot",
+            "Havaalanı", "Boeing 747", "Airbus A380", "Hava taşımacılığı",
+        ),
+    )
+
+    private fun wikiArticles(src: Source, date: LocalDate, target: Int, accept: (Item) -> Boolean): Pair<List<Item>, FetchReport> {
         val topics = DefaultSources.WIKI_POOL.entries.toList()
         val start = (date.toEpochDay() % topics.size).toInt()
         val rotated = topics.drop(start) + topics.take(start)
         // her konudan sırayla, daha önce basılmamış başlıklar
-        val queues = rotated.map { (topic, titles) ->
+        val queues = rotated.map { (topic, original) ->
+            val titles = (original + additionalTitles[topic].orEmpty())
+                .distinctBy { Text.titleKey(it) }
+                .shuffled(kotlin.random.Random(topic.hashCode()))
             val off = (date.toEpochDay() % titles.size).toInt()
             topic to (titles.drop(off) + titles.take(off)).filter { t ->
-                !history.seen(Text.urlKey(src.url + t.replace(' ', '_')), Text.titleKey(t))
+                val path = java.net.URLEncoder.encode(t.replace(' ', '_'), "UTF-8").replace("%2F", "/")
+                !history.seen(Text.urlKey(src.url.trimEnd('/') + "/" + path), Text.titleKey(t))
             }.toMutableList()
         }
         val items = ArrayList<Item>(); val errors = ArrayList<String>(); val t0 = System.currentTimeMillis()
@@ -240,7 +353,14 @@ class Pipeline(
                 progress("Vikipedi: $title")
                 val r = fetcher.fetch(src, wikiTitles = listOf(title))
                 if (r.items.isEmpty()) errors += "$title (${r.report.error ?: "boş"})"
-                r.items.forEach { items += it.copy(category = topic) }
+                for (candidate in r.items) {
+                    if (accept(candidate) && items.none {
+                            it.urlKey == candidate.urlKey || it.titleKey == candidate.titleKey ||
+                                it.paragraphs == candidate.paragraphs
+                        }) {
+                        items += candidate.copy(category = topic)
+                    }
+                }
             }
         }
         val rep = FetchReport(src.id, src.name, src.url, items.isNotEmpty(), 200, items.size, items.size,
