@@ -40,7 +40,7 @@ class GazettePdf(private val fontLoader: (String) -> InputStream) {
 
     // yazı tipleri
     private val F_SERIF = 0; private val F_SERIF_B = 1; private val F_SERIF_I = 2; private val F_SANS = 3; private val F_SANS_B = 4; private val F_HAND = 5
-    private val fontFiles = listOf("DejaVuSerif.ttf", "DejaVuSerif-Bold.ttf", "DejaVuSerif-Italic.ttf", "DejaVuSans.ttf", "DejaVuSans-Bold.ttf", "PatrickHand-Regular.ttf")
+    private val fontFiles = listOf("DejaVuSerif.ttf", "DejaVuSerif-Bold.ttf", "DejaVuSerif-Italic.ttf", "DejaVuSans.ttf", "DejaVuSans-Bold.ttf", "GazetemDik.ttf")
 
     private inner class Layout(val fonts: List<PdFont>) {
         val pages = ArrayList<MutableList<Op>>()
