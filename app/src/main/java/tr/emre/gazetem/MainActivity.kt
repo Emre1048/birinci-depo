@@ -383,7 +383,11 @@ private fun SettingsScreen() {
     val ctx = LocalContext.current
     val repo = remember { Repo.get(ctx) }
     val scope = rememberCoroutineScope()
-    val week = remember { Extras.weekStart(LocalDate.now(T.ZONE)).toString() }
+    val currentMonday = Extras.weekStart(LocalDate.now(T.ZONE))
+    var selected by remember { mutableStateOf(currentMonday) }
+    val week = selected.toString()
+    val drafts = remember { mutableStateMapOf<String, Pair<String, String>>() }
+    val dateLabel = remember { java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.forLanguageTag("tr-TR")) }
     var morning by remember { mutableStateOf(repo.morningTime()) }
     var evening by remember { mutableStateOf(repo.eveningTime()) }
     var autoM by remember { mutableStateOf(repo.getBool("autoMorning", true)) }
@@ -393,10 +397,9 @@ private fun SettingsScreen() {
     var words by remember { mutableStateOf(repo.getInt("newsWords", 150).toString()) }
     var arts by remember { mutableStateOf(repo.getInt("articleTarget", 20).toString()) }
     var split by remember { mutableStateOf(repo.getBool("split", true)) }
-    val cur = remember { repo.theme(week) }
-    val auto = remember { Extras.themeFor(LocalDate.now(T.ZONE), null) }
-    var themeName by remember { mutableStateOf(cur?.first ?: "") }
-    var themeTitles by remember { mutableStateOf(cur?.second?.joinToString(" | ") ?: "") }
+    val cur = remember(week, drafts.containsKey(week)) { repo.theme(week) }
+    val auto = remember(week) { Extras.themeFor(selected, null) }
+    val (themeName, themeTitles) = drafts[week] ?: (cur?.first.orEmpty() to cur?.second?.joinToString(" | ").orEmpty())
     var drive by remember { mutableStateOf(repo.getBool("drive", false)) }
     var folder by remember { mutableStateOf(repo.get("driveFolder", Repo.DEFAULT_DRIVE_FOLDER)) }
     var driveMsg by remember { mutableStateOf("") }
@@ -413,8 +416,29 @@ private fun SettingsScreen() {
         words.toIntOrNull()?.let { repo.set("newsWords", it.coerceIn(30, 600).toString()) }
         arts.toIntOrNull()?.let { repo.set("articleTarget", it.coerceIn(5, 40).toString()) }
         repo.setBool("split", split); repo.setBool("drive", drive); repo.set("driveFolder", folder.trim())
-        repo.setTheme(week, themeName, themeTitles.split('|').map { it.trim() }.filter { it.isNotEmpty() }.joinToString("|"))
-        Scheduler.scheduleAll(ctx); saved = true
+        Scheduler.scheduleAll(ctx)
+    }
+
+    var saving by remember { mutableStateOf(false) }
+    fun persist(allSettings: Boolean) {
+        if (saving) return
+        saving = true
+        val changes = drafts.toMap()
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    changes.forEach { (monday, fields) ->
+                        val titles = fields.second.split('|').map { it.trim() }.filter { it.isNotEmpty() }
+                        repo.setTheme(monday, fields.first, titles.joinToString("|"))
+                    }
+                    if (allSettings) save()
+                }
+                changes.forEach { (k, v) -> if (drafts[k] == v) drafts.remove(k) }
+                if (allSettings && drafts.isEmpty()) saved = true
+            } finally {
+                saving = false
+            }
+        }
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
@@ -443,11 +467,27 @@ private fun SettingsScreen() {
         }
         SwitchRow("Ayrı PDF'ler de üret (haber / köşe / makale)", split) { split = it; saved = false }
 
-        SectionTitle("Haftanın konusu ($week haftası)")
+        SectionTitle("Haftanın konusu")
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            IconButton(onClick = { selected = selected.minusWeeks(1) }, enabled = selected > currentMonday) {
+                Icon(Icons.Default.KeyboardArrowLeft, contentDescription = "Önceki hafta")
+            }
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("${selected.plusDays(3).year} · ${Extras.isoWeek(selected)}. hafta", fontWeight = FontWeight.Bold)
+                Text("${selected.format(dateLabel)} – ${selected.plusDays(6).format(dateLabel)}", fontSize = 13.sp)
+            }
+            IconButton(onClick = { selected = selected.plusWeeks(1) }) {
+                Icon(Icons.Default.KeyboardArrowRight, contentDescription = "Sonraki hafta")
+            }
+        }
+        if (selected != currentMonday) TextButton(onClick = { selected = currentMonday }) { Text("Bu haftaya dön") }
         Text("Boş bırakırsan sıradaki konu kullanılır: ${auto.name}", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
-        OutlinedTextField(themeName, { themeName = it; saved = false }, label = { Text("Konu") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(themeTitles, { themeTitles = it; saved = false }, label = { Text("Vikipedi maddeleri (| ile; boşsa konu adı ve ilgili maddeler)") }, modifier = Modifier.fillMaxWidth())
-        WeeklyPlan(week, themeName, themeTitles)
+        OutlinedTextField(themeName, { drafts[week] = it to themeTitles; saved = false }, label = { Text("Konu") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(themeTitles, { drafts[week] = themeName to it; saved = false }, label = { Text("Vikipedi maddeleri (| ile; boşsa konu adı ve ilgili maddeler)") }, modifier = Modifier.fillMaxWidth())
+        if (drafts.isNotEmpty()) {
+            OutlinedButton(onClick = { persist(false) }, enabled = !saving, modifier = Modifier.fillMaxWidth()) { Text("Haftaları kaydet (${drafts.size})") }
+        }
+        key(week) { WeeklyPlan(week, themeName, themeTitles) }
 
         SectionTitle("Google Drive")
         SwitchRow("Her baskıyı Drive'a yükle", drive) { drive = it; saved = false }
@@ -462,7 +502,7 @@ private fun SettingsScreen() {
         Text("PDF'ler ayrıca telefonda İndirilenler/Benim Gazetem klasörüne kaydedilir.", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(top = 4.dp))
 
         Spacer(Modifier.height(16.dp))
-        Button(onClick = { scope.launch { withContext(Dispatchers.IO) { save() } } }, modifier = Modifier.fillMaxWidth()) { Text(if (saved) "Kaydedildi" else "Kaydet") }
+        Button(onClick = { persist(true) }, enabled = !saving, modifier = Modifier.fillMaxWidth()) { Text(if (saved) "Kaydedildi" else "Kaydet") }
         SectionTitle("Bakım")
         var confirm by remember { mutableStateOf(false) }
         OutlinedButton(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth()) { Text("Varsayılan kaynakları geri yükle") }
@@ -620,8 +660,9 @@ private fun WeeklyPlan(week: String, nameField: String, titlesField: String) {
     var course by remember { mutableStateOf<Weekly.Course?>(null) }
     var busy by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf("") }
-    fun def(): Extras.ThemeDef = Extras.themeFor(today, if (nameField.isBlank()) null else nameField.trim() to titlesField.split('|').map { it.trim() }.filter { it.isNotEmpty() })
-    fun key() = Pipeline().courseKey(def(), today)
+    val monday = LocalDate.parse(week)
+    fun def(): Extras.ThemeDef = Extras.themeFor(monday, if (nameField.isBlank()) null else nameField.trim() to titlesField.split('|').map { it.trim() }.filter { it.isNotEmpty() })
+    fun key() = Pipeline().courseKey(def(), monday)
     LaunchedEffect(nameField, titlesField) { course = withContext(Dispatchers.IO) { repo.courses.get(key())?.let { Weekly.deserialize(it) } } }
     Card(Modifier.fillMaxWidth().padding(top = 8.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
         Column(Modifier.padding(12.dp)) {
@@ -629,7 +670,7 @@ private fun WeeklyPlan(week: String, nameField: String, titlesField: String) {
             Text(if (c != null) "${c.theme} · ${c.parts.sumOf { it.words }} kelime · ${c.parts.flatMap { it.sources }.distinct().size} madde" else "${def().name} · bu hafta henüz derlenmedi",
                 fontWeight = FontWeight.Medium)
             c?.parts?.forEach { p ->
-                val now = p.day == today.dayOfWeek.value
+                val now = monday == Extras.weekStart(today) && p.day == today.dayOfWeek.value
                 Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                     Surface(shape = RoundedCornerShape(50), color = if (now) Color(0xFF1F1F1F) else Color.Transparent, border = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0xFF878787))) {
                         Text("${p.day}", fontSize = 12.sp, color = if (now) Color.White else Color.Unspecified, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
