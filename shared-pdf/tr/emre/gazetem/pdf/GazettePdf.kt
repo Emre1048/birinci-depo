@@ -27,8 +27,9 @@ class GazettePdf(private val fontLoader: (String) -> InputStream) {
 
     // ---- çizim işlemleri ----
     private sealed class Op {
-        class Txt(val x: Float, val y: Float, val font: Int, val size: Float, val s: String) : Op()
-        class Line(val x1: Float, val y1: Float, val x2: Float, val y2: Float, val w: Float) : Op()
+        class Txt(val x: Float, val y: Float, val font: Int, val size: Float, val s: String, val gray: Float = 0f) : Op()
+        class Line(val x1: Float, val y1: Float, val x2: Float, val y2: Float, val w: Float, val gray: Float = 0f) : Op()
+        class Curve(val x: Float, val y: Float, val x1: Float, val y1: Float, val x2: Float, val y2: Float, val x3: Float, val y3: Float) : Op()
         class Box(val x: Float, val y: Float, val w: Float, val h: Float) : Op()
         class Uri(val x: Float, val y: Float, val w: Float, val h: Float, val uri: String) : Op()
         class Go(val x: Float, val y: Float, val w: Float, val h: Float, val anchor: String) : Op()
@@ -38,8 +39,8 @@ class GazettePdf(private val fontLoader: (String) -> InputStream) {
     private class Outline(val title: String, val anchor: String, val level: Int)
 
     // yazı tipleri
-    private val F_SERIF = 0; private val F_SERIF_B = 1; private val F_SERIF_I = 2; private val F_SANS = 3; private val F_SANS_B = 4
-    private val fontFiles = listOf("DejaVuSerif.ttf", "DejaVuSerif-Bold.ttf", "DejaVuSerif-Italic.ttf", "DejaVuSans.ttf", "DejaVuSans-Bold.ttf")
+    private val F_SERIF = 0; private val F_SERIF_B = 1; private val F_SERIF_I = 2; private val F_SANS = 3; private val F_SANS_B = 4; private val F_HAND = 5
+    private val fontFiles = listOf("DejaVuSerif.ttf", "DejaVuSerif-Bold.ttf", "DejaVuSerif-Italic.ttf", "DejaVuSans.ttf", "DejaVuSans-Bold.ttf", "PatrickHand-Regular.ttf")
 
     private inner class Layout(val fonts: List<PdFont>) {
         val pages = ArrayList<MutableList<Op>>()
@@ -135,6 +136,44 @@ class GazettePdf(private val fontLoader: (String) -> InputStream) {
             y -= if (level == 0) 3f else 1f
         }
 
+        // Yaklaşık 16 mm'lik kalem satırı: üst çizgi, kesik orta çizgi, taban çizgisi.
+        fun handRow(sample: String = "", size: Float = 23f) {
+            ensure(46f)
+            val base = y - 34f
+            cur() += Op.Line(ML, base + 25f, W - MR, base + 25f, 0.45f, 0.57f)
+            for (i in 0 until (width / 8f).toInt()) {
+                val x = ML + i * 8f
+                cur() += Op.Line(x, base + 13f, x + 4f, base + 13f, 0.45f, 0.65f)
+            }
+            cur() += Op.Line(ML, base, W - MR, base, 0.65f, 0.35f)
+            if (sample.isNotBlank()) {
+                val str = safe(F_HAND, sample)
+                val fitted = minOf(size, size * (width - 8f) / maxOf(1f, w(F_HAND, size, str)))
+                cur() += Op.Txt(ML + 4f, base + 1f, F_HAND, fitted, str, 0.57f)
+            }
+            y -= 46f
+        }
+
+        /** İlk yarıya örnek çizilir, ikinci yarıyı okur kalemiyle tamamlar. */
+        fun warmRow(pattern: Int) {
+            ensure(46f)
+            val top = y - 9f; val base = y - 34f; val mid = (top + base) / 2f
+            cur() += Op.Line(ML, top, W - MR, top, .45f, .57f)
+            cur() += Op.Line(ML, base, W - MR, base, .65f, .35f)
+            for (i in 0 until 5) {
+                val x = ML + 4f + i * 27f
+                when (pattern) {
+                    0 -> cur() += Op.Line(x, base + 2f, x + 14f, top - 2f, 1.25f, .57f)
+                    1 -> cur() += Op.Curve(x, mid, x + 8f, top + 3f, x + 18f, base - 3f, x + 27f, mid)
+                    else -> {
+                        cur() += Op.Curve(x, mid, x, top + 4f, x + 20f, top + 4f, x + 20f, mid)
+                        cur() += Op.Curve(x + 20f, mid, x + 20f, base - 4f, x, base - 4f, x, mid)
+                    }
+                }
+            }
+            y -= 46f
+        }
+
         fun grid(rows: List<List<String>>) {
             val n = rows.size; val cell = minOf(width / n, 54f); val gw = cell * n
             ensure(gw + 10)
@@ -206,6 +245,58 @@ class GazettePdf(private val fontLoader: (String) -> InputStream) {
         }
         linkLine(L, it.url)
         L.rule(0.3f, 5f)
+    }
+
+    private fun handwriting(L: Layout, ed: Edition) {
+        val day = LocalDate.parse(ed.date).toEpochDay()
+        val morning = ed.type == EditionType.SABAH
+        val letters = listOf(
+            "a a a   A A A", "e e e   E E E", "ı i ı i   I İ I İ", "o ö o ö   O Ö O Ö",
+            "u ü u ü   U Ü U Ü", "c ç c ç   C Ç C Ç", "g ğ g ğ   G Ğ G Ğ", "s ş s ş   S Ş S Ş",
+            "b d p b d p   B D P", "m n r m n r   M N R", "k l t k l t   K L T",
+            "f h j v y z   F H J V Y Z"
+        )
+        val words = listOf(
+            "özgüven   düşünce   özen", "çalışma   düzen   öğrenme", "süreç   sabır   zaman",
+            "ışık   bilgi   gelişim", "güç   anlayış   çözüm", "gözlem   yöntem   üretim",
+            "şükür   ölçü   güven", "denge   özgürlük   irade", "keşif   kültür   tarih",
+            "doğa   bilim   merak", "sağlık   yürüyüş   huzur", "hedef   çaba   başarı"
+        )
+        val sentences = listOf(
+            "Özen gösterdiğim her iş gelişir.", "Bugün bir adım daha ileri.",
+            "Düşüncelerimi açıkça ifade ederim.", "Öğrenmek sabır ve merak ister.",
+            "Küçük adımlar güçlü alışkanlıklar kurar.", "Zamanımı bilinçli kullanırım.",
+            "Bilgi, uygulandığında değer kazanır.", "Düzenli çalışma ilerleme sağlar.",
+            "Her gün yeni bir şey öğrenebilirim.", "Gözlem, anlamanın ilk adımıdır.",
+            "Zorluklar yeni yollar öğretir.", "Sakin ve kararlı biçimde ilerlerim."
+        )
+        val i = Math.floorMod(day + if (morning) 0L else 5L, letters.size.toLong()).toInt()
+        title(L, "El yazısı çalışmaları", "s-elyazisi")
+        L.text("1. Kalem ısınması", F_SANS_B, 14f, 18f, after = 4f)
+        L.text("Soluk örneklerin üzerinden geç, sonra satırı aynı ritimle tamamla. Kalemi fazla bastırma.", F_SERIF, 10.5f, 14f, after = 8f)
+        for (p in 0..2) L.warmRow((p + i) % 3)
+        L.text("Harf geçişleri", F_SANS_B, 10f, 14f)
+        L.handRow(letters[i])
+        L.handRow()
+        if (morning) {
+            L.pageBreak()
+            L.anchor("el-harf", "Harfler ve kelimeler", 1)
+            L.text("2. Harfler ve kelimeler", F_SANS_B, 16f, 21f, after = 4f)
+            L.text("Harf boyunu, eğimini ve kelimeler arasındaki boşluğu eşit tut.", F_SERIF, 10.5f, 14f, after = 8f)
+            L.handRow(letters[(i + 1) % letters.size]); L.handRow()
+            L.handRow(letters[(i + 3) % letters.size]); L.handRow()
+            L.handRow(words[i]); L.handRow()
+        }
+        L.pageBreak()
+        L.anchor("el-cumle", "Cümle ve serbest yazı", 1)
+        L.text(if (morning) "3. Cümle ve serbest yazı" else "2. Cümle ve serbest yazı", F_SANS_B, 16f, 21f, after = 4f)
+        L.text("Soluk el yazısının üzerinden geç; alt satıra aynı cümleyi kendi el yazınla yaz.", F_SERIF, 10.5f, 14f, after = 8f)
+        val sentence = sentences[i]
+        L.wrap(sentence, F_HAND, 21f, L.width - 8f).forEach { L.handRow(it, 21f) }
+        L.handRow()
+        L.text("Bugün ne öğrendim? Kendi cümleni yaz.", F_SANS_B, 10f, 14f, after = 4f)
+        repeat(3) { L.handRow() }
+        L.text("Kendini değerlendir: okunaklılık · hizalama · harf aralığı", F_SERIF_I, 9f, 12f)
     }
 
     private fun content(L: Layout, ed: Edition, part: Part) {
@@ -305,6 +396,7 @@ class GazettePdf(private val fontLoader: (String) -> InputStream) {
         L.space(8f)
         L.text("Kaynak durumu", F_SANS_B, 10.5f, 14f)
         ed.reports.sortedBy { it.ok }.forEach { r -> L.text(r.line(), F_SANS, 7.5f, 10f) }
+        handwriting(L, ed)
     }
 
     // ---------------- belge ----------------
@@ -343,7 +435,7 @@ class GazettePdf(private val fontLoader: (String) -> InputStream) {
             K.text(stats.joinToString("  ·  "), F_SERIF, 11f, 15f, center = true, after = 10f)
             if (ed.type == EditionType.SABAH && ed.theme != null) K.text("Haftanın konusu: ${ed.theme?.name}", F_SERIF_I, 11f, 15f, center = true)
             K.space(20f)
-            if (part == Part.TUMU) K.text("Eksikler ve kaynak durumu son bölümdedir (${ed.gaps.size} not).", F_SERIF_I, 8.5f, 12f, center = true)
+            if (part == Part.TUMU) K.text("Eksikler ve kaynak durumu içindekilerde (${ed.gaps.size} not).", F_SERIF_I, 8.5f, 12f, center = true)
             K.text("Yapay zekâ kullanılmadan RSS ve yayıncı sayfalarından derlenmiştir.", F_SERIF_I, 8.5f, 12f, center = true)
             K.text("Üretim: " + Text.fmtDateTime(ed.generatedAt), F_SERIF_I, 8.5f, 12f, center = true)
 
@@ -368,8 +460,9 @@ class GazettePdf(private val fontLoader: (String) -> InputStream) {
                         txt((W - pw) / 2, 14f, F_SANS, 8f, pn)
                     }
                     for (op in ops) when (op) {
-                        is Op.Txt -> txt(op.x, op.y, op.font, op.size, op.s)
-                        is Op.Line -> { cs.setLineWidth(op.w); cs.moveTo(op.x1, op.y1); cs.lineTo(op.x2, op.y2); cs.stroke() }
+                        is Op.Txt -> { cs.setNonStrokingColor(op.gray); txt(op.x, op.y, op.font, op.size, op.s); cs.setNonStrokingColor(0f) }
+                        is Op.Line -> { cs.setStrokingColor(op.gray); cs.setLineWidth(op.w); cs.moveTo(op.x1, op.y1); cs.lineTo(op.x2, op.y2); cs.stroke(); cs.setStrokingColor(0f) }
+                        is Op.Curve -> { cs.setStrokingColor(.57f); cs.setLineWidth(1.25f); cs.moveTo(op.x, op.y); cs.curveTo(op.x1, op.y1, op.x2, op.y2, op.x3, op.y3); cs.stroke(); cs.setStrokingColor(0f) }
                         is Op.Box -> { cs.setLineWidth(0.8f); cs.addRect(op.x, op.y, op.w, op.h); cs.stroke() }
                         is Op.Uri -> annots += PdLink().apply {
                             rectangle = PdRect(op.x, op.y, op.w, op.h)

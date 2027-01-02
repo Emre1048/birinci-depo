@@ -11,6 +11,27 @@ import java.io.FileOutputStream
 fun main(args: Array<String>) {
     val out = File(args.getOrElse(0) { "ci-out" }).apply { mkdirs() }
     val fontDir = File(args.getOrElse(1) { "fonts" })
+    // Ağ erişimi gerektirmeyen el yazısı dizgi testi: her iki baskıda da bölüm en sonda.
+    val handwritingPdf = GazettePdf { name -> File(fontDir, name).inputStream() }
+    for (type in EditionType.values()) {
+        val sample = Edition(type = type, date = "2027-01-02", generatedAt = 0L,
+            news = emptyList(), columns = emptyList(), articles = emptyList(), gundem = emptyList(),
+            events = emptyList(), place = null, placeMapUrl = "", coach = null, theme = null,
+            exercises = emptyList(), gaps = emptyList(), reports = emptyList())
+        val bytes = java.io.ByteArrayOutputStream().use { b -> handwritingPdf.render(sample, b); b.toByteArray() }
+        org.apache.pdfbox.pdmodel.PDDocument.load(bytes).use { d ->
+            val expected = if (type == EditionType.SABAH) 3 else 2
+            val first = org.apache.pdfbox.text.PDFTextStripper().apply {
+                startPage = d.numberOfPages - expected + 1; endPage = startPage
+            }.getText(d)
+            val last = org.apache.pdfbox.text.PDFTextStripper().apply {
+                startPage = d.numberOfPages; endPage = startPage
+            }.getText(d)
+            check(first.contains("El yazısı çalışmaları")) { "El yazısı ilk sayfası eksik: $type" }
+            check(last.contains("Cümle ve serbest yazı") && last.contains("Kendini değerlendir")) { "El yazısı son sayfası eksik: $type" }
+            println("El yazısı PDF testi başarılı: $type, $expected sayfa")
+        }
+    }
     val sources = DefaultSources.all()
     val logLines = ArrayList<String>()
     val fetcher = Fetcher(log = { println(it); synchronized(logLines) { logLines += it } })
